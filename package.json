@@ -8,6 +8,7 @@
   "scripts": {
     "start": "node server.js",
     "test": "node --test \"test/*.test.js\"",
-    "demo": "node tools/build-demo.js"
+    "demo": "node tools/build-demo.js",
+    "publish-page": "git push origin \"$(git subtree split --prefix public)\":refs/heads/gh-pages"
   }
 }

@@ -13,6 +13,16 @@ Then open http://localhost:8123. It needs Node 20 or later and has no packages t
 To let others reach it, run `HOST=0.0.0.0 npm start` and share your address, or put it behind an HTTPS
 reverse proxy that passes WebSocket upgrades for `/room`. Set `PORT` to change the port.
 
+### Page and relay in separate places
+
+The page in `public/` works on any static host, but rooms need `server.js` running somewhere. `npm run publish-page`
+sends the committed page to the `gh-pages` branch. To connect the two, put the relay's address in the
+`patchcord-relay` tag in `public/index.html`, and start the relay with the page's origin allowed:
+
+    HOST=0.0.0.0 ALLOWED_ORIGINS=https://name.github.io npm start
+
+The relay needs HTTPS in front of it, because an HTTPS page can only open `wss://` connections.
+
 ## Play together
 
 1. One player opens the menu and chooses New room, then Copy invite link.

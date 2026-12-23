@@ -77,7 +77,8 @@ class Socket {
   }
 }
 
-export function createServer() {
+/** `origins` lists other sites whose pages may open rooms here, such as https://name.github.io. */
+export function createServer({ origins = [] } = {}) {
   const rooms = new Map(), sockets = new Set();
   const server = http.createServer(serveFile);
   const cleanName = (s, max = 14) => String(s ?? '').replace(/[^\p{L}\p{N} _.'-]/gu, '').trim().slice(0, max) || 'Player';
@@ -122,7 +123,7 @@ export function createServer() {
   server.on('upgrade', (req, sock) => {
     const key = req.headers['sec-websocket-key'], origin = req.headers.origin;
     let sameSite = true;
-    try { if (origin) sameSite = new URL(origin).host === req.headers.host; } catch { sameSite = false; }
+    try { if (origin) sameSite = origins.includes(origin) || new URL(origin).host === req.headers.host; } catch { sameSite = false; }
     if (!key || !sameSite || new URL(req.url, 'http://x').pathname !== '/room') { sock.end('HTTP/1.1 400 Bad Request\r\n\r\n'); return; }
     const accept = createHash('sha1').update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64');
     sock.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
@@ -139,5 +140,6 @@ export function createServer() {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const port = Number(process.env.PORT ?? 8123), host = process.env.HOST ?? '127.0.0.1';
-  createServer().listen(port, host, () => console.log(`Patchcord is running at http://${host === '0.0.0.0' ? 'localhost' : host}:${port}`));
+  const origins = (process.env.ALLOWED_ORIGINS ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+  createServer({ origins }).listen(port, host, () => console.log(`Patchcord is running at http://${host === '0.0.0.0' ? 'localhost' : host}:${port}`));
 }
