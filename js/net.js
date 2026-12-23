@@ -2,14 +2,21 @@
 import { LinkCable } from './link.js';
 const num = (v, lo, hi) => (Number.isFinite(v) && v >= lo && v <= hi ? v : null);
 
+/** Where rooms are hosted, or '' when this page has no relay (GitHub Pages only serves files). */
+export function relayUrl(page, configured = '') {
+  if (configured) return configured;
+  if (page.hostname.endsWith('.github.io')) return '';
+  return `${page.protocol === 'https:' ? 'wss' : 'ws'}://${page.host}/room`;
+}
+
 export class Room extends EventTarget {
-  constructor() { super(); this.peers = new Map(); this.ws = null; this.code = ''; this.id = ''; this.cable = null; this.partner = ''; this.asked = ''; this.lastPos = ''; this.lastSent = 0; }
+  constructor(url) { super(); this.url = url; this.peers = new Map(); this.ws = null; this.code = ''; this.id = ''; this.cable = null; this.partner = ''; this.asked = ''; this.lastPos = ''; this.lastSent = 0; }
   changed(note) { this.dispatchEvent(new CustomEvent('change', { detail: note })); }
 
   join(code, name, cart) {
     this.leave();
     return new Promise((ok, fail) => {
-      const ws = this.ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/room`);
+      const ws = this.ws = new WebSocket(this.url);
       ws.onopen = () => ws.send(JSON.stringify({ type: 'join', room: code, name, cart }));
       ws.onerror = () => fail(new Error('Could not reach the room server.'));
       ws.onclose = () => { if (this.ws !== ws) return; const had = this.code; this.reset(); this.changed(had ? 'The connection to the room was lost.' : ''); };

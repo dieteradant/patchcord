@@ -4,12 +4,12 @@ import { World } from './world.js';
 import { Renderer3D } from './render3d.js';
 import { FlatScreen } from './screen.js';
 import { Speaker } from './audio.js';
-import { Room } from './net.js';
+import { Room, relayUrl } from './net.js';
 import { loadPack, exportPack } from './pack.js';
 import * as store from './storage.js';
 
 const $ = (id) => document.getElementById(id);
-const canvas = $('world'), flat = new FlatScreen($('flat')), speaker = new Speaker(), room = new Room();
+const canvas = $('world'), flat = new FlatScreen($('flat')), speaker = new Speaker(), room = new Room(relayUrl(location, document.querySelector('[name=patchcord-relay]').content));
 const COATS = [[0.95, 0.45, 0.24], [0.2, 0.62, 0.6], [0.55, 0.4, 0.85], [0.9, 0.7, 0.2], [0.3, 0.5, 0.9], [0.85, 0.35, 0.55], [0.45, 0.68, 0.3], [0.5, 0.5, 0.58]];
 const coatOf = (id) => COATS[[...id].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7) % COATS.length];
 const css = (c) => `rgb(${c.map((v) => Math.round(v * 255)).join(' ')})`;
@@ -261,7 +261,7 @@ $('leave').onclick = () => { room.leave(); history.replaceState(null, '', locati
 $('copy').onclick = async () => { const link = `${location.origin}${location.pathname}#room=${room.code}`; try { await navigator.clipboard.writeText(link); note('Invite link copied.'); } catch { prompt('Copy this link:', link); } };
 room.addEventListener('change', (e) => {
   note(e.detail);
-  $('join').hidden = !!room.code; $('in-room').hidden = !room.code; $('code').textContent = room.code;
+  $('join').hidden = !room.url || !!room.code; $('in-room').hidden = !room.code; $('code').textContent = room.code;
   if (asking && !room.peers.has(asking)) { asking = ''; $('ask').hidden = true; }
   $('peers').replaceChildren(...[...room.peers.values()].map((p) => {
     const li = document.createElement('li'), who = document.createElement('span'), dot = document.createElement('i'), b = document.createElement('button');
@@ -284,6 +284,7 @@ if (prefs.view) setView(prefs.view); else if (!renderer) setView('flat');
 $('figures').checked = !!prefs.figures; $('name').value = prefs.name ?? '';
 if (prefs.volume !== undefined) { $('volume').value = prefs.volume; speaker.setVolume(prefs.volume); }
 $('room').value = (new URLSearchParams(location.hash.slice(1)).get('room') ?? '').replace(/[^a-z0-9]/gi, '').slice(0, 8);
+$('join').hidden = !room.url; $('no-relay').hidden = !!room.url;
 if (!renderer) note('3D needs WebGL 2, which this browser does not offer. Games play in 2D.');
 try { await insert(await demoRom(), { demo: true }); } catch (e) { $('error').textContent = `The test cartridge did not load. ${e.message}`; }
 await offerResume();
