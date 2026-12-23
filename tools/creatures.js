@@ -1,5 +1,6 @@
 // Original art for the test cartridge, drawn from simple shapes into four shades: a snail with a lantern for a
-// shell (from the front) and a walking teapot (from behind) for battles, five small creatures for the party, and a bag.
+// shell (from the front) and a walking teapot (from behind) for battles, five creatures for the party,
+// small and large, and a bag.
 const ell = (cx, cy, rx, ry, o = {}) => ({ ...o, hit: (x, y) => { const u = (x - cx) / rx, v = (y - cy) / ry, d = u * u + v * v; return d <= 1 ? [u, v, Math.sqrt(1 - d)] : null; } });
 const box = (cx, cy, rx, ry, o = {}) => ({ ...o, hit: (x, y) => { const u = (x - cx) / rx, v = (y - cy) / ry, d = u ** 4 + v ** 4; return d <= 1 ? [u, v, Math.sqrt(1 - d)] : null; } });
 const tube = (pts, r, o = {}) => ({ ...o, hit: (x, y) => { // a thick bent line, thinning towards its end
@@ -57,6 +58,34 @@ export const PARTY = [
   ['WICKLE', [ell(8, 14, 6.5, 1.9, { tone: -0.3 }), tube([[8, 13], [8, 8]], [3.4, 3.2], { tone: 0.2 }), ell(8, 3.6, 2.2, 3.2, { tone: -0.1 }), ell(8, 4.4, 0.9, 1.5, { flat: 0 }), ...eyes(6.6, 10, 2.8)]],
   ['BELLOW', [ell(5, 14.5, 1.8, 1.4), ell(11, 14.5, 1.8, 1.4), ell(8, 12, 7, 2.4, { tone: -0.2 }), ell(8, 8, 5, 5.6), ell(8, 2, 1.7, 1.7), ...eyes(6, 8, 4)]],
 ].map(([name, shapes]) => ({ name, frames: [0, 1].map((squash) => paint(16, shapes, { squash })) }));
+
+const look = (x, y, gap, r = 2) => [x, x + gap].flatMap((cx) => [ell(cx, y, r, r * 1.35, { flat: 3 }), ell(cx - r * 0.3, y - r * 0.5, r * 0.4, r * 0.5, { flat: 0 })]);
+/** The same five from the front, 56x56, for their stats and the boxes. */
+export const PORTRAITS = [
+  paint(56, [
+    tube([[43, 28], [53, 27], [52, 42], [42, 43]], [3, 2.6], { tone: -0.2 }), tube([[13, 40], [5, 32], [3, 20]], [6, 2.8]),
+    ell(28, 37, 20, 18.5), ell(28, 19, 13, 5.5, { tone: 0.15 }), ell(28, 11, 4, 4, { tone: 0.1 }),
+    ...look(21, 35, 14, 2.4), tube([[24, 43], [28, 45], [32, 43]], [0.9, 0.9], { flat: 3 }),
+  ]),
+  LAMPSNAIL,
+  paint(56, [
+    ell(20, 52, 6, 3.6, { tone: -0.2 }), ell(36, 52, 6, 3.6, { tone: -0.2 }), box(28, 40, 12.5, 13, { tone: 0.3 }),
+    ell(28, 21, 26, 18, { tone: -0.2 }), ell(28, 34, 19, 4, { tone: -0.7 }),
+    ell(16, 16, 5, 4.2, { flat: 0 }), ell(36, 13, 6, 4.6, { flat: 0 }), ell(46, 25, 3.4, 3.6, { flat: 0 }), ell(26, 26, 3.2, 2.6, { flat: 0 }),
+    ...look(22, 42, 12), tube([[26, 47], [28, 48], [30, 47]], [0.8, 0.8], { flat: 3 }),
+  ]),
+  paint(56, [
+    tube([[44, 47], [53, 44], [51, 37], [44, 40]], [2.4, 2.2], { tone: -0.3 }), ell(28, 49, 21, 6, { tone: -0.3 }), ell(28, 46.5, 16, 3.6, { tone: -0.8 }),
+    box(28, 34, 11, 14, { tone: 0.2 }), tube([[18, 24], [17, 31]], [2.6, 2.2], { tone: 0.35 }), tube([[37, 24], [38, 35]], [2.6, 2.4], { tone: 0.35 }),
+    tube([[28, 22], [28, 17]], [1, 1], { flat: 3 }), tube([[28, 14], [29, 1.5]], [6.4, 1.2], { tone: -0.1 }), tube([[28, 15], [28.5, 8]], [3, 1], { flat: 0 }),
+    ...look(23, 33, 10), tube([[26, 40], [28, 41], [30, 40]], [0.8, 0.8], { flat: 3 }),
+  ]),
+  paint(56, [
+    ell(17, 52, 6, 3.8, { tone: -0.2 }), ell(39, 52, 6, 3.8, { tone: -0.2 }), ell(28, 43, 24, 8, { tone: -0.25 }), ell(28, 41, 19, 4, { tone: -0.7 }),
+    ell(28, 28, 17, 18), ell(28, 6, 5.5, 5, { tone: 0.1 }), ell(28, 6, 2.2, 2.2, { flat: 3 }),
+    tube([[13, 40], [28, 43], [43, 40]], [1.6, 1.6], { tone: 0.4 }), ...look(21, 27, 14, 2.4), tube([[23, 35], [28, 33.5], [33, 35]], [0.9, 0.9], { flat: 3 }),
+  ]),
+];
 
 /** The bag, once for each pocket, in a dark frame. */
 export const BAGS = [0, 1, 2, 3].map((open) => {

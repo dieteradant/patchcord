@@ -1,4 +1,4 @@
-// Decides, frame by frame, what the game is showing: the map, a battle, or the bag or party.
+// Decides, frame by frame, what the game is showing: the map, a battle, or one of the menus shown in 3D.
 import { World } from './world.js';
 import { Battle } from './battle.js';
 import { Menu } from './menu.js';

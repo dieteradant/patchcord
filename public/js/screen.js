@@ -13,7 +13,7 @@ export function epx(src, w, h, out) {
 const css = (c) => `rgb(${c & 255} ${(c >> 8) & 255} ${(c >> 16) & 255})`;
 
 export class FlatScreen {
-  /** `huds` are two canvases for parts shown away from the rest: battle status boxes, or the name of the bag's pocket. */
+  /** `huds` are two canvases for parts shown away from the rest: battle status boxes, or the name under the bag or a creature. */
   constructor(canvas, huds = []) {
     this.huds = huds; this.canvas = canvas; this.g = canvas.getContext('2d');
     this.base = new Uint32Array(W * H); this.mid = new Uint32Array(W * H * 4); this.big = new Uint32Array(W * H * 16);
@@ -28,8 +28,9 @@ export class FlatScreen {
       const paper = (pal) => lut[gb.bgPal[pal * 8] | ((gb.bgPal[pal * 8 + 1] & 0x7f) << 8)];
       this.canvas.style.setProperty('--paper', css(paper(0)));
       if (over.slide) {
-        const { area: [c0, r0, c1, r1], from, by } = over.slide, x0 = c0 * 8, w = (c1 + 1 - c0) * 8;
-        for (let y = r0 * 8; y < (r1 + 1) * 8; y++) { const o = y * W; base.fill(paper(0), o + x0, o + x0 + w); for (let x = from * 8; x <= c1 * 8 + 7; x++) base[o + x - by * 8] = lut[src[o + x]]; }
+        const { clear, take, by } = over.slide, each = ([c0, r0, c1, r1], fn) => { for (let y = r0 * 8; y < (r1 + 1) * 8; y++) for (let x = c0 * 8; x < (c1 + 1) * 8; x++) fn(y * W + x); };
+        each(clear, (i) => { base[i] = paper(0); });
+        for (const part of take) each(part, (i) => { base[i - by * 8] = lut[src[i]]; });
       }
       for (const hud of over.huds) {
         if (hud.pal !== undefined) continue; // drawn by label()
@@ -57,10 +58,12 @@ export class FlatScreen {
     });
   }
 
-  /** A part of the frame on a canvas of its own. */
-  label(hud, gb, [c0, r0, c1, r1], smooth) {
-    const w = (c1 + 1 - c0) * 8, h = (r1 + 1 - r0) * 8, px = new Uint32Array(w * h);
-    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) px[y * w + x] = this.lut[gb.frontUnder[(r0 * 8 + y) * W + c0 * 8 + x]];
+  /** A part of the frame on a canvas of its own. Rows in `skip` are left out, and cells in `hide` stay empty. */
+  label(hud, gb, box, smooth) {
+    const [c0, r0, c1, r1] = box, [h0, v0, h1, v1] = box.hide ?? [99, 99, 0, 0], rows = [];
+    for (let r = r0; r <= r1; r++) if (!box.skip?.includes(r)) rows.push(r);
+    const w = (c1 + 1 - c0) * 8, h = rows.length * 8, px = new Uint32Array(w * h).fill(this.lut[gb.frontUnder[r0 * 8 * W + c0 * 8]]);
+    rows.forEach((r, n) => { for (let c = c0; c <= c1; c++) if (c < h0 || c > h1 || r < v0 || r > v1) for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) px[(n * 8 + y) * w + (c - c0) * 8 + x] = this.lut[gb.frontUnder[(r * 8 + y) * W + c * 8 + x]]; });
     let out = px, k = 1;
     if (smooth) { const mid = new Uint32Array(w * h * 4); out = new Uint32Array(w * h * 16); epx(px, w, h, mid); epx(mid, w * 2, h * 2, out); k = 4; }
     if (hud.width !== w * k || hud.height !== h * k) { hud.width = w * k; hud.height = h * k; }

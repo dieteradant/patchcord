@@ -372,9 +372,9 @@ export class Renderer3D {
     this.build(this.stage.grid, key);
   }
 
-  /** The bag or the party, standing where the player was. `room` is the free part of the view: [left, top, right, bottom] from 0 to 1. */
+  /** The bag, the party or a single creature, standing where the player was. `room` is the free part of the view: [left, top, right, bottom] from 0 to 1. */
   renderMenu(menu, { time = 0, still = false, room = [0, 0, 1, 1] } = {}) {
-    const { canvas } = this, { snap } = menu.world, bag = menu.kind === 'bag', aspect = canvas.width / canvas.height;
+    const { canvas } = this, { snap } = menu.world, bag = menu.kind === 'bag', one = menu.kind === 'stats' || menu.kind === 'box', aspect = canvas.width / canvas.height;
     this.syncTiles(snap.vram, this.worldTiles); this.setStage(snap, true); this.syncPictures(menu);
     const id = `${this.idOf(menu)} ${menu.opened}`, dt = Math.min(0.1, Math.max(0, time - (this.menuTime ?? time)));
     this.menuTime = time;
@@ -382,7 +382,7 @@ export class Renderer3D {
     if (this.menuShown.turns !== menu.turns) { this.menuShown.turns = menu.turns; this.menuShown.turned = time; }
 
     // Far enough back for everything to fit the free part of the view, with the picture's centre moved there.
-    const [w, h] = [room[2] - room[0], room[3] - room[1]], need = bag ? [5.4, 4] : [7.7, 5.2], per = 2 * Math.tan(FOV / 2);
+    const [w, h] = [room[2] - room[0], room[3] - room[1]], need = bag ? [5.4, 4] : one ? [4.6, 4.3] : [7.7, 5.2], per = 2 * Math.tan(FOV / 2);
     const late = still ? 0 : (1 - Math.min(1, (time - this.menuShown.time) / 0.8)) ** 3;
     const cam = { ...this.menuCam }, fit = Math.max(need[0] / (per * aspect * w), need[1] / (per * h));
     cam.dist = Math.min(34, cam.dist * fit * (1 + late * 0.25)); cam.yaw += late * 0.35 + (still ? 0 : Math.sin(time * 0.4) * 0.05);
@@ -395,10 +395,14 @@ export class Renderer3D {
         const k = still || since > 0.5 ? 0 : 1 - since / 0.5;
         return { ...f, layer: 0, origin: [0, Math.abs(Math.sin(since * 12)) * k * 0.5, 0], size: [2.4, 0.85], ...facing(cam.yaw * 0.4 - 0.25 + Math.sin(since * 14) * k * 0.4) };
       }
+      if (one) { // drops in, and lands with a small swing
+        const t = still ? 1 : Math.min(1, since / 0.28), k = still || since > 0.8 ? 0 : 1 - since / 0.8;
+        return { ...f, layer: 0, origin: [0, (1 - t * t) * 1.6, 0], size: [1, 0.42], ...facing(cam.yaw * 0.4 - 0.2 + Math.sin(since * 10) * k * 0.3) };
+      }
       const to = f.selected ? 1 : 0, s = this.steps[f.slot] = still ? to : this.steps[f.slot] + (to - this.steps[f.slot]) * (1 - Math.exp(-dt * 12)), [x, , z] = places[f.slot];
       return { ...f, layer: 0, origin: [x * (1 - s * 0.12), Math.sin(s * Math.PI) * 0.25, z + s * 1.1], size: [1.9 + s * 0.35, 0.42 + s * 0.08], ...facing(cam.yaw * 0.4) };
     });
-    this.draw({ cam, focus: bag ? [0, 1.3, 0] : [0, 0.7, 0.2], shift, grid: this.stage.grid, pal: this.palettes(snap), time, fog: [11, 22], reach: 13, figures });
+    this.draw({ cam, focus: bag ? [0, 1.3, 0] : one ? [0, 1.7, 0] : [0, 0.7, 0.2], shift, grid: this.stage.grid, pal: this.palettes(snap), time, fog: [11, 22], reach: 13, figures });
   }
 
   idOf(o) { this.ids ??= new WeakMap(); if (!this.ids.has(o)) this.ids.set(o, this.nextId = (this.nextId ?? 0) + 1); return this.ids.get(o); }

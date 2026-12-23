@@ -3,7 +3,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { assemble, finishHeader } from './asm.js';
-import { LAMPSNAIL, TEAPOT, PARTY, BAGS } from './creatures.js';
+import { LAMPSNAIL, TEAPOT, PARTY, PORTRAITS, BAGS } from './creatures.js';
 
 export const MAP = [
   'TTTTTTTTTTTTTTTT',
@@ -77,10 +77,10 @@ const FONT = {
   N: '1119151311', O: '0e1111110e', P: '1e111e1010', R: '1e111e1211', S: '0f100e011e', T: '1f04040404', U: '111111110e', W: '1111151b11', ':': '0004000400',
   F: '1f101e1010', G: '0f1013110f', J: '070202120c', K: '11121c1211', Q: '0e1115120d', V: '1111110a04', X: '110a040a11', Y: '110a040404', Z: '1f0204081f',
   0: '0e1111110e', 1: '040c04040e', 2: '1e010e101f', 3: '1e010e011e', 4: '11111f0101', 5: '1f101e011e', 6: '0e101e110e', 7: '1f01020404', 8: '0e110e110e', 9: '0e110f010e',
-  '/': '0102040810', '▶': '10181c1810', '◀': '0103070301',
+  '/': '0102040810', '.': '0000000c0c', '-': '00000e0000', '▶': '10181c1810', '◀': '0103070301',
 };
 // Character codes as in Gold and Silver, so that text can be recognised the same way
-const code = (ch) => (ch === ' ' ? 0x7f : ch >= 'A' && ch <= 'Z' ? 0x80 + ch.charCodeAt(0) - 65 : ch >= '0' && ch <= '9' ? 0xf6 + +ch : { ':': 0x9c, '/': 0xf3, '▶': 0xed, '◀': 0xef }[ch]);
+const code = (ch) => (ch === ' ' ? 0x7f : ch >= 'A' && ch <= 'Z' ? 0x80 + ch.charCodeAt(0) - 65 : ch >= '0' && ch <= '9' ? 0xf6 + +ch : { ':': 0x9c, '-': 0xe3, '.': 0xe8, '/': 0xf3, '▶': 0xed, '◀': 0xef }[ch]);
 const glyph = (ch) => from((x, y) => (FONT[ch] && y > 0 && y < 6 && x > 0 && x < 6
   && (parseInt(FONT[ch].slice((y - 1) * 2, y * 2), 16) >> (5 - x)) & 1 ? 3 : 0));
 
@@ -147,6 +147,71 @@ function bagScreen([name, items, about]) {
   area(0, 0, 10, 1, 1); area(10, 0, 10, 1, 2); area(7, 2, 1, 9, 3); area(0, 7, 5, 3, 4); area(0, 3, 5, 3, 5);
   return { tiles: tiles.flat(), pals: pals.flat() };
 }
+// ---- a creature's stats and the boxes, laid out the same way too ----
+const square = (big) => (x, y) => { const d = Math.max(Math.abs(x - 7.5), Math.abs(y - 7.5)); return d > (big ? 7 : 4) ? 0 : d > (big ? 6 : 3) ? 3 : big ? 2 : 1; };
+const four = (fn) => [[0, 0], [8, 0], [0, 8], [8, 8]].map(([X, Y]) => from((x, y) => fn(x + X, y + Y)));
+const PAGE_TILES = { // by tile number
+  0x31: from((x) => (x === 3 ? 3 : 0)), 0x40: from((x, y) => (x === 7 && y > 1 && y < 6 ? 3 : 0)), 0x41: BAR_TILES[11],
+  ...Object.fromEntries([...four(square(false)), ...four(square(true))].map((t, i) => [0x36 + i, t])), ...Object.fromEntries(BAR_TILES.map((t, i) => [0x60 + i, t])),
+  0x6e: art('00000000 03000000 03000000 03000000 03000000 03333000 00000000 00000000'), 0x71: glyph('◀'), 0x74: art('00000000 30030000 33030330 33033003 30333003 30330330 30030000 00000333'),
+};
+const ABOUT = [ // type, thing carried, moves with their uses, five numbers
+  ['KITCHEN', 'OAT BAR', [['POUR TEA', 25], ['WHISTLE', 30], ['STEEP', 10]], [12, 14, 9, 11, 13]], ['LIGHT', 'LANTERN', [['GLOW', 20], ['SLOW ROLL', 35]], [10, 16, 6, 14, 12]],
+  ['FOREST', 'MINT TEA', [['SPORE PUFF', 15], ['BOUNCE', 25], ['NAP', 10]], [11, 12, 10, 13, 15]], ['LIGHT', 'RED THREAD', [['FLICKER', 30], ['DRIP', 25]], [9, 8, 17, 16, 10]],
+  ['SOUND', 'BRASS KEY', [['RING', 20], ['LOW NOTE', 15], ['ECHO', 5], ['SWING', 25]], [18, 19, 7, 12, 14]],
+];
+const trim = (rows) => rows.flatMap((r) => r.slice(0, 20));
+const numeral = (n, w) => String(n).padStart(w);
+function statsScreen(i, page) {
+  const tiles = lines(0x7f), text = (c, r, s) => write(tiles, c, r, s), [type, item, moves, numbers] = ABOUT[i], [hp, max] = HEALTH[i], level = 5 + i;
+  const fill = (c, r, n, px) => { for (let k = 0; k < n; k++) tiles[r][c + k] = 0x62 + Math.max(0, Math.min(8, px - k * 8)); };
+  for (let c = 0; c < 7; c++) for (let r = 0; r < 7; r++) tiles[r][c] = (6 - c) * 7 + r; // mirrored, as the games do here
+  tiles[0][8] = 0x74; text(9, 0, `.00${i + 1}`); tiles[0][14] = 0x6e; text(15, 0, String(level)); text(8, 2, PARTY[i].name); text(9, 4, `/${PARTY[i].name}`);
+  tiles[7].fill(0x62, 0, 20); tiles[6][12] = 0x71; tiles[6][19] = 0xed;
+  for (let p = 0; p < 3; p++) for (let k = 0; k < 4; k++) tiles[5 + (k >> 1)][13 + p * 2 + (k & 1)] = (p === page ? 0x3a : 0x36) + k;
+  if (page === 0) {
+    tiles[9].splice(0, 2, 0x60, 0x61); fill(2, 9, 6, Math.round(hp / max * 48)); tiles[9][8] = 0x41; text(1, 10, `${numeral(hp, 3)}/${numeral(max, 3)}`);
+    text(0, 12, 'STATUS/'); text(6, 13, 'OK'); text(0, 14, 'TYPE/'); text(1, 15, type);
+    text(10, 9, 'EXP POINTS'); text(13, 10, numeral(level ** 3 + 20, 7)); text(10, 12, 'LEVEL UP'); text(13, 13, numeral((level + 1) ** 3 - level ** 3 - 20, 7)); text(14, 14, 'TO'); tiles[14][17] = 0x6e; text(18, 14, String(level + 1).slice(-2));
+    tiles[16][10] = 0x40; fill(11, 16, 8, 14 + i * 9); tiles[16][19] = 0x41;
+  } else if (page === 1) {
+    text(0, 8, 'ITEM'); text(6, 8, item); text(0, 10, 'MOVE');
+    for (let k = 0; k < 4; k++) { const [name, uses] = moves[k] ?? ['-']; text(8, 10 + k * 2, name); text(12, 11 + k * 2, uses ? `PP ${uses}/${uses}` : '--'); }
+  } else {
+    text(0, 9, 'ID.'); text(2, 10, `0${4210 + i}`); text(0, 12, 'OT/'); text(2, 13, 'WALKER');
+    ['ATTACK', 'DEFENSE', 'SPEED', 'WIT', 'CARE'].forEach((name, k) => { text(11, 8 + k * 2, name); text(16, 9 + k * 2, numeral(numbers[k], 3)); });
+  }
+  if (page !== 1) for (let r = 8; r < 18; r++) tiles[r][page ? 10 : 9] = 0x31;
+  return trim(tiles);
+}
+function statsPalettes() {
+  const pals = lines(0);
+  for (let r = 0; r < 8; r++) pals[r].fill(1);
+  pals[16].fill(2, 10, 20);
+  for (let p = 0; p < 3; p++) for (let r = 5; r < 7; r++) pals[r].fill(3 + p, 13 + p * 2, 15 + p * 2);
+  return trim(pals);
+}
+const frameBox = (tiles, c0, r0, c1, r1) => {
+  for (let c = c0; c <= c1; c++) tiles[r0][c] = tiles[r1][c] = 0x7a;
+  for (let r = r0 + 1; r < r1; r++) tiles[r][c0] = tiles[r][c1] = 0x7c;
+  tiles[r0][c0] = 0x79; tiles[r0][c1] = 0x7b; tiles[r1][c0] = 0x7d; tiles[r1][c1] = 0x7e;
+};
+const STORED = [1, 2, 3, 4]; // the last line is CANCEL
+function boxScreen(line) {
+  const tiles = lines(0x7f), who = STORED[line];
+  frameBox(tiles, 8, 0, 19, 2); write(tiles, 10, 1, 'BOX 1'); frameBox(tiles, 8, 2, 19, 13); tiles[2][8] = 0x7d; tiles[2][19] = 0x7e;
+  [...STORED.map((i) => PARTY[i].name), 'CANCEL'].forEach((name, i) => write(tiles, 9, 4 + i * 2, name));
+  frameBox(tiles, 0, 15, 19, 17); write(tiles, 1, 16, 'CHOOSE A FRIEND');
+  if (who !== undefined) {
+    for (let c = 0; c < 7; c++) for (let r = 0; r < 7; r++) tiles[4 + r][1 + c] = c * 7 + r;
+    tiles[12][1] = 0x6e; write(tiles, 2, 12, String(12 + who * 3)); write(tiles, 1, 14, PARTY[who].name);
+  }
+  return trim(tiles);
+}
+const boxPalettes = () => { const pals = lines(0); for (let r = 4; r < 11; r++) pals[r].fill(1, 1, 8); return trim(pals); };
+// The frame around the chosen line: corners and edges, upper and lower half
+const RING = [0, 1, 2, 3, 4, 5].map((n) => { const low = n > 2, side = n % 3; return from((x, y) => { const Y = low ? 7 - y : y, X = side === 0 ? x : side === 2 ? 7 - x : 9; return (Y < 1 && X > 0) || (X < 1 && Y > 0) ? 3 : Y === 1 && X > 0 ? 2 : 0; }); });
+
 /** Tiles of a picture in reading order. */
 const inRows = (pic) => Array.from({ length: pic.length / 8 }, (_, r) => Array.from({ length: pic[0].length / 8 }, (_, c) => pic.slice(r * 8, r * 8 + 8).map((row) => row.slice(c * 8, c * 8 + 8)))).flat();
 
@@ -196,11 +261,11 @@ export function buildDemo() {
     bgMap.push(id[name]); bgAttr.push(TILES[name][0]);
   }
   const tall = [...MAP.join('')].map((c) => (c === 'H' ? 1 : 0));
-  const solid = [...MAP.join('')].map((c) => ([0x00, 0x18].includes(CELLS[c][4]) ? 0 : 1));
+  const solid = [...MAP.join('')].map((c) => ([0x00, 0x18].includes(CELLS[c][4]) ? 0 : c === 'D' ? 2 : 1));
 
   const fontData = new Array(128 * 16).fill(0);
   for (const c of Object.keys(FONT)) encode(glyph(c)).forEach((b, i) => { fontData[(code(c) - 0x80) * 16 + i] = b; });
-  const win = [' MEADOW TEST CART', ' A: SEND A HEART', ' B: OPEN THE BAG', ' START: SEE FRIENDS'].flatMap((s) => [...s.padEnd(20)].map(code));
+  const win = [' MEADOW TEST CART', ' A: SEND A HEART', ' B: BAG START: TEAM', ' A AT A DOOR: BOXES'].flatMap((s) => [...s.padEnd(20)].map(code));
 
   const screen = battleScreen(), party = partyScreen(), bags = POCKETS.map(bagScreen);
   const bagPals = [
@@ -225,6 +290,19 @@ export function buildDemo() {
     'ffffff', 'f8a0b0', 'f04868', '781830', 'ffffff', 'b8e8f8', '58a8f0', '103868',
     'ffffff', 'f8e8a8', 'e8a838', '583010', 'ffffff', 'f8b8b0', 'd84848', '501018', 'ffffff', 'f8d088', 'd08038', '482008', 'ffffff', 'a8d8f8', '4888d0', '102848',
   ].flatMap(rgb);
+
+  // The third bank holds the stats pages and the boxes.
+  const third = {}; let free = 0xc000;
+  const store = (name, bytes) => { third[name] = 0x4000 + free - 0xc000; rom.set(bytes, free); free += bytes.length; if (free > 0x10000) throw new Error('Meadow no longer fits its banks'); };
+  const spare = Array.from({ length: 0x75 - 0x31 }, (_, i) => PAGE_TILES[0x31 + i] ?? from(() => 0));
+  store('PageTiles', spare.flatMap(encode)); store('Ring', RING.flatMap(encode)); store('StatsAttr', statsPalettes()); store('BoxAttr', boxPalettes());
+  store('PagePals', ['f8f8f8', '50c858', '606060', '181818', 'f8f8f8', 'b0b0b0', '686868', '181818', 'f8f8f8', '58a0f0', '4070c0', '181818', 'f8f8f8', 'f8b8d8', 'f078b0', '181818', 'f8f8f8', 'b8e890', '70c848', '181818', 'f8f8f8', 'a0d8f8', '50a8f0', '181818'].flatMap(rgb));
+  store('RingObjs', [0, 1].flatMap((low) => Array.from({ length: 10 }, (_, i) => [43 + low * 8, 79 + i * 8, 0x40 + low * 3 + (i === 0 ? 0 : i === 9 ? 2 : 1), 2]).flat()));
+  PORTRAITS.forEach((pic, i) => store(`Face${i}`, cut(pic, 7).flatMap(encode)));
+  const table = [];
+  for (let page = 0; page < 3; page++) for (let i = 0; i < 5; i++) { store(`Page${page}${i}`, statsScreen(i, page)); table.push(third[`Page${page}${i}`]); }
+  for (let i = 0; i < 5; i++) { store(`Box${i}`, boxScreen(i)); table.push(third[`Box${i}`]); }
+  store('Screens', table.flatMap((v) => [v & 255, v >> 8])); store('Faces', PORTRAITS.flatMap((_, i) => [third[`Face${i}`] & 255, third[`Face${i}`] >> 8]));
 
   rom.set(palMap, 0x8000); rom.set(metatiles, 0x9000); rom.set(collisions, 0xa000);
 
@@ -390,8 +468,9 @@ ${io('$68', '$80')}.pal: ld a,[hl+]
 MenuOn:
 ${set('vScx', 0)}${set('vScy', 0)}${set('vWin', 144)}${io('$42', 0)}${io('$43', 0)}${io('$4a', 144)}${io('$0f', 0)}${io('$40', '$e3')} ret
 
-OpenParty: call LcdOff
-${set('vMenu', 1)}${set('vCur', 0)}${set('vBase', '$20')} ld hl,BattlePals
+OpenParty:
+${set('vCur', 0)}PartyAgain: call LcdOff
+${set('vMenu', 1)}${set('vBase', '$20')} ld hl,BattlePals
  ld b,40
  call MenuPals
 ${copy('BarTiles', '$9600', BAR_TILES.length * 16)}${copy('BoxTiles', '$9790', 112)}${copy('PartyMap', '$9800', 576)}
@@ -434,9 +513,202 @@ ${io('$4f', 1)}${copy('BagAttr', '$9800', 576)}${io('$4f', 0)} ld a,[vPocket]
  call PutCursor
  jp MenuOn
 
+; ---- stats pages and boxes, from the third bank ----
+OpenStats: call LcdOff
+${set('vMenu', 3)} call ThirdOn
+ ld a,[vCur]
+ call Face
+ ld hl,$9000 ; the stats show it mirrored
+ ld bc,784
+.flip: ld a,[hl]
+ ld e,8
+.bit: srl a
+ rl d
+ dec e
+ jr nz,.bit
+ ld a,d
+ ld [hl+],a
+ dec bc
+ ld a,b
+ or c
+ jr nz,.flip
+ ld a,[vPage]
+ ld b,a
+ add a
+ add a
+ add b
+ ld b,a
+ ld a,[vCur]
+ add b
+ ld hl,${third.StatsAttr}
+ jr ShowThird
+
+OpenBox: call LcdOff
+${set('vMenu', 4)} call ThirdOn
+ ld a,[vCur]
+ inc a
+ cp 5
+ call nz,Face
+${copy(third.Ring, '$8400', 96)} ld a,[vCur]
+ swap a
+ ld c,a
+ ld hl,${third.RingObjs}
+ ld de,$c300
+ ld b,20
+.ring: ld a,[hl+]
+ add c
+ ld [de],a
+ inc de
+ ld a,[hl+]
+ ld [de],a
+ inc de
+ ld a,[hl+]
+ ld [de],a
+ inc de
+ ld a,[hl+]
+ ld [de],a
+ inc de
+ dec b
+ jr nz,.ring
+ ld a,[vCur]
+ add 15
+ ld hl,${third.BoxAttr}
+
+ShowThird: ; screen a, with the colours at hl
+ push af
+${io('$4f', 1)} call Rows
+${io('$4f', 0)} pop af
+ ld hl,${third.Screens}
+ call Entry
+ call Rows
+${set('$2000', 1)}${copy('BoxTiles', '$9790', 112)} jp MenuOn
+
+ThirdOn:
+${set('$2000', 3)} ld hl,${third.PagePals}
+ ld b,48
+ call MenuPals
+${copy(third.PageTiles, '$9310', spare.length * 16)} ret
+
+Entry: ; hl = word number a of the table at hl
+ add a
+ ld e,a
+ ld d,0
+ add hl,de
+ ld a,[hl+]
+ ld h,[hl]
+ ld l,a
+ ret
+
+Face: ; the picture and colours of creature a
+ push af
+ ld hl,${third.Faces}
+ call Entry
+ ld de,$9000
+ ld bc,784
+ call Copy
+${io('$68', '$88')} pop af
+ ld b,a
+ ld a,7
+ sub b
+ add a
+ add a
+ add a
+ ld e,a
+ ld d,0
+ ld hl,ObjPals
+ add hl,de
+ ld b,8
+ jp MenuPals.pal
+
+Rows: ld de,$9800
+ ld a,18
+.row: push af
+ ld bc,20
+ call Copy
+ ld a,e
+ add 12
+ ld e,a
+ jr nc,.same
+ inc d
+.same: pop af
+ dec a
+ jr nz,.row
+ ret
+
+InStats: bit 1,a
+ jp nz,PartyAgain
+ bit 0,a
+ jr nz,.right
+ bit 4,a
+ jr nz,.right
+ bit 5,a
+ jr nz,.left
+ bit 7,a
+ jr nz,.next
+ bit 6,a
+ ret z
+ ld a,[vCur]
+ and a
+ ret z
+ dec a
+ jr .turn
+.next: ld a,[vCur]
+ cp ${PARTY.length - 1}
+ ret z
+ inc a
+.turn: ld [vCur],a
+ jp OpenStats
+.right: ld a,[vPage]
+ inc a
+ cp 3
+ jr nz,.page
+ ld a,[vNew]
+ bit 0,a
+ jp nz,PartyAgain
+ xor a
+ jr .page
+.left: ld a,[vPage]
+ dec a
+ cp $ff
+ jr nz,.page
+ ld a,2
+.page: ld [vPage],a
+ jp OpenStats
+
+InBox: bit 1,a
+ jp nz,EndBattle
+ bit 0,a
+ jr nz,.take
+ bit 7,a
+ jr nz,.next
+ bit 6,a
+ ret z
+ ld a,[vCur]
+ and a
+ ret z
+ dec a
+ jr .turn
+.next: ld a,[vCur]
+ cp 4
+ ret z
+ inc a
+.turn: ld [vCur],a
+ jp OpenBox
+.take: ld a,[vCur]
+ cp 4
+ ret nz
+ jp EndBattle
+
 Menu: ld hl,vTime
  inc [hl]
+ ld a,[vMenu]
+ cp 3
  ld a,[vNew]
+ jp z,InStats
+ ld a,[vMenu]
+ cp 4
+ ld a,[vNew]
+ jp z,InBox
  bit 1,a
  jp nz,EndBattle
  ld a,[vMenu]
@@ -445,7 +717,11 @@ Menu: ld hl,vTime
  ld c,${PARTY.length}
  call Pick
  jp z,EndBattle
- jp PartyDraw
+ ld a,[vNew]
+ bit 0,a
+ jr z,.draw
+${set('vPage', 0)} jp OpenStats
+.draw: jp PartyDraw
 .bag: ld a,[vNew]
  bit 4,a
  jr nz,.next
@@ -711,6 +987,23 @@ Walk: ld a,[vNew]
 .noSelect: ld a,[vNew]
  bit 0,a
  jr z,.noHeart
+ ; at a door, A opens the boxes
+ ld a,[wFacing]
+ cp 4
+ jr nz,.heart
+ ld a,[wY]
+ dec a
+ swap a
+ ld l,a
+ ld a,[wX]
+ add l
+ ld l,a
+ ld h,hi(Solid)
+ ld a,[hl]
+ cp 2
+ jr nz,.heart
+${set('vCur', 0)} jp OpenBox
+.heart:
 ${io('$01', '$55')}${io('$02', '$81')}
 ${io('$16', '$80')}${io('$17', '$a2')}${io('$18', '$06')}${io('$19', '$87')}
 .noHeart: ld a,[vHeart]
@@ -879,7 +1172,7 @@ ${bags.map((b, i) => db(`BagMap${i}`, b.tiles) + db(`BagPic${i}`, inRows(BAGS[i]
       wFacing: 0xd205, wMapGroup: 0xda00, wMapNumber: 0xda01, wY: 0xda02, wX: 0xda03,
       vTick: 0xc100, vScx: 0xc101, vScy: 0xc102, vWin: 0xc103, vKeys: 0xc104, vNew: 0xc105,
       wBattleMode: 0xd116, vHp: 0xc10a, vAnim: 0xc10b, vOver: 0xc10c, vTall: 0xc10d, vSteps: 0xc10e,
-      wPartyCount: 0xda22, vMenu: 0xc10f, vCur: 0xc110, vPocket: 0xc111, vBase: 0xc112, vTime: 0xc113,
+      wPartyCount: 0xda22, vMenu: 0xc10f, vCur: 0xc110, vPocket: 0xc111, vBase: 0xc112, vTime: 0xc113, vPage: 0xc114,
       vStep: 0xc106, vDx: 0xc107, vDy: 0xc108, vHeart: 0xc109,
     },
   });

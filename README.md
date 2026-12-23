@@ -51,6 +51,13 @@ picture and swings round when another pocket opens. The creatures of the party s
 one steps forward. They are the small icons the game shows in its list, given thickness. In Meadow, press B for
 the bag and Start for the party.
 
+## Stats and PC boxes
+
+A creature's stats page and the lists for storing, taking out and moving creatures work the same way: the creature
+stands in the clearing at full size, and the numbers or the list are on the panel. While you browse a box the games
+draw every creature in orange. The 3D view gives each one its own colours, read from your cartridge. In Meadow,
+press A on a creature of the party for its stats, and A in front of a house door for the boxes.
+
 ## Code
 
 | File | Role |
@@ -59,7 +66,7 @@ the bag and Start for the party.
 | `public/js/link.js` | Link cable timing over a slow network |
 | `public/js/world.js` | Reads the loaded map and checks it against the screen |
 | `public/js/battle.js` | Recognises battles and takes the picture apart |
-| `public/js/menu.js` | Does the same for the bag and the party |
+| `public/js/menu.js` | Does the same for the bag, the party, stats and boxes |
 | `public/js/cutout.js` | Cuts a drawing out of its background and gives it thickness |
 | `public/js/scene.js` | Decides which of these is on screen |
 | `public/js/models.js`, `render3d.js` | Models, scene building, WebGL 2 drawing |
@@ -72,7 +79,7 @@ Run `npm test` for the tests, and `npm run demo` to rebuild the test cartridge.
 ## Known limits
 
 - Tested with purpose-made cartridges only, not yet with a real Gold or Silver ROM.
-- Other full screens, such as a creature's stats, the PC boxes and the town map, are shown in 2D, with smoothed
-  pixels in Remastered.
+- Other full screens, such as the Pokédex, the PC's own menu, the list for changing boxes and the town map, are
+  shown in 2D, with smoothed pixels in Remastered.
 - Texture packs do not change the creatures or the bag.
 - Other languages, Crystal and other games fall back to 2D.
