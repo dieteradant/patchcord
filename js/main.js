@@ -150,8 +150,8 @@ function freeRoom() {
   return left > top ? [0, 0.06, left, floor - low] : [0, 0.05, 1, top - 0.01 - low];
 }
 
-/** Keeps the pocket's name just below the bag. */
-function underBag() {
+/** Keeps the name just below the bag or the creature. */
+function placeName() {
   const name = $('hud-foe'), at = renderer.project(0, 0, 1);
   if (!name.hidden && at) name.style.setProperty('--foot', `${at[1] * canvas.clientHeight}px`);
 }
@@ -186,7 +186,7 @@ function frame(now) {
   if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
   if (deep === 'battle') { renderer.renderBattle(gb, battle, { time: now / 1000, still }); drawLabels([]); return; }
-  if (deep === 'menu') { renderer.renderMenu(menu, { time: now / 1000, still, room: freeRoom() }); drawLabels([]); underBag(); return; }
+  if (deep === 'menu') { renderer.renderMenu(menu, { time: now / 1000, still, room: freeRoom() }); drawLabels([]); placeName(); return; }
   if (document.body.classList.contains('landing') && !still) { renderer.cam.yaw = Math.sin(now / 9000) * 0.5; renderer.cam.tilt = 0.7; renderer.cam.dist = 13; }
   renderer.render(gb, world, { friends, figures: $('figures').checked, coat: coatOf(room.id || 'me'), time: now / 1000 });
   drawLabels(friends);
