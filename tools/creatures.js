@@ -1,6 +1,7 @@
-// Two original creatures for the test cartridge, drawn from simple shapes into four shades:
-// a snail with a lantern for a shell (from the front) and a walking teapot (from behind).
+// Original art for the test cartridge, drawn from simple shapes into four shades: a snail with a lantern for a
+// shell (from the front) and a walking teapot (from behind) for battles, five small creatures for the party, and a bag.
 const ell = (cx, cy, rx, ry, o = {}) => ({ ...o, hit: (x, y) => { const u = (x - cx) / rx, v = (y - cy) / ry, d = u * u + v * v; return d <= 1 ? [u, v, Math.sqrt(1 - d)] : null; } });
+const box = (cx, cy, rx, ry, o = {}) => ({ ...o, hit: (x, y) => { const u = (x - cx) / rx, v = (y - cy) / ry, d = u ** 4 + v ** 4; return d <= 1 ? [u, v, Math.sqrt(1 - d)] : null; } });
 const tube = (pts, r, o = {}) => ({ ...o, hit: (x, y) => { // a thick bent line, thinning towards its end
   let best = null, low = 1;
   for (let i = 0; i + 1 < pts.length; i++) {
@@ -11,15 +12,15 @@ const tube = (pts, r, o = {}) => ({ ...o, hit: (x, y) => { // a thick bent line,
   return best;
 } });
 
-function paint(size, shapes) {
-  const at = (x, y) => { for (let i = shapes.length - 1; i >= 0; i--) { const h = shapes[i].hit(x + 0.5, y + 0.5); if (h) return [i, h]; } return null; };
-  return Array.from({ length: size }, (_, y) => Array.from({ length: size }, (_, x) => {
+function paint(size, shapes, { height = size, squash = 0 } = {}) {
+  const at = (x, y) => { for (let i = shapes.length - 1; i >= 0; i--) { const h = shapes[i].hit(x + 0.5, (y + 0.5 - squash) * height / (height - squash)); if (h) return [i, h]; } return null; };
+  return Array.from({ length: height }, (_, y) => Array.from({ length: size }, (_, x) => {
     const p = at(x, y);
     if (!p) return 0;
     const [i, [u, v, w]] = p, s = shapes[i];
     if (s.flat !== undefined) return s.flat;
     for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-      if (y + dy >= size) continue; // cut off by the edge of the picture, not an outline
+      if (y + dy >= height) continue; // cut off by the edge of the picture, not an outline
       const q = at(x + dx, y + dy);
       if (!q || (q[0] < i && shapes[q[0]].flat === undefined)) return 3;
     }
@@ -46,3 +47,25 @@ export const TEAPOT = paint(48, [
   ell(24, 37, 18.5, 18), ell(24, 41, 9, 11, { tone: -0.35 }), ell(24, 40, 5.5, 7, { tone: 0.3 }),
   ell(24, 19.5, 11.5, 5, { tone: 0.15 }), ell(24, 12.5, 3.6, 3.6, { tone: 0.1 }),
 ]);
+
+const eyes = (x, y, gap) => [ell(x, y, 0.8, 1.1, { flat: 3 }), ell(x + gap, y, 0.8, 1.1, { flat: 3 })];
+/** The party: a name and two 16x16 frames each, standing and squashed. */
+export const PARTY = [
+  ['TEAPOT', [tube([[11, 8], [14.5, 8], [13.5, 12], [11, 12]], [1.2, 1.1]), tube([[4, 11], [1.5, 7]], [2, 1.2]), ell(7.5, 10, 5.5, 5.4), ell(7.5, 5, 3.6, 1.8), ell(7.5, 2.8, 1.3, 1.3), ...eyes(5.5, 10, 4)]],
+  ['LAMPSNAIL', [ell(8, 14, 7, 2), ell(9.5, 8, 5.6, 6), ell(9.5, 8, 3, 3.4, { flat: 0 }), tube([[3.5, 13.5], [3, 9]], [2.6, 2.2]), tube([[2.2, 8], [1.4, 4]], [0.9, 0.9]), tube([[4, 8], [4.6, 4]], [0.9, 0.9]), ...eyes(2.2, 9.5, 2.2)]],
+  ['CAPLET', [ell(8, 11.5, 3.8, 4.4, { tone: 0.3 }), ell(8, 5.5, 7.4, 4.8, { tone: -0.2 }), ell(5, 4.5, 1.4, 1.2, { flat: 0 }), ell(10.5, 5.5, 1.6, 1.3, { flat: 0 }), ...eyes(6.6, 12, 2.8)]],
+  ['WICKLE', [ell(8, 14, 6.5, 1.9, { tone: -0.3 }), tube([[8, 13], [8, 8]], [3.4, 3.2], { tone: 0.2 }), ell(8, 3.6, 2.2, 3.2, { tone: -0.1 }), ell(8, 4.4, 0.9, 1.5, { flat: 0 }), ...eyes(6.6, 10, 2.8)]],
+  ['BELLOW', [ell(5, 14.5, 1.8, 1.4), ell(11, 14.5, 1.8, 1.4), ell(8, 12, 7, 2.4, { tone: -0.2 }), ell(8, 8, 5, 5.6), ell(8, 2, 1.7, 1.7), ...eyes(6, 8, 4)]],
+].map(([name, shapes]) => ({ name, frames: [0, 1].map((squash) => paint(16, shapes, { squash })) }));
+
+/** The bag, once for each pocket, in a dark frame. */
+export const BAGS = [0, 1, 2, 3].map((open) => {
+  const tone = (n) => ({ tone: n === open ? -0.9 : -0.12 });
+  const bag = paint(40, [
+    tube([[14, 6], [15, 3.4], [25, 3.4], [26, 6]], [1.4, 1.4], { tone: -0.6 }),
+    box(8, 16, 4, 5, tone(0)), box(32, 16, 4, 5, tone(1)),
+    box(20, 13.5, 11, 8.2, { tone: -0.12 }), box(20, 17.6, 7, 3.2, tone(3)), box(20, 8.8, 11.6, 4.6, tone(2)),
+    box(20, 13, 1.6, 2.4, { flat: 0 }), box(20, 13.4, 0.6, 1, { flat: 3 }),
+  ], { height: 24 });
+  return bag.map((row, y) => [...row].map((c, x) => (x < 2 || x > 37 || y < 1 || y > 22 || ((x < 3 || x > 36) && (y < 2 || y > 21)) ? 3 : c)).join(''));
+});

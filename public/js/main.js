@@ -1,8 +1,7 @@
 import { GameBoy, CLOCK_RATE, FRAME_CLOCKS } from './gb.js';
 import { crc32, parseHeader } from './cart.js';
-import { World } from './world.js';
-import { Battle } from './battle.js';
-import { Renderer3D, BATTLE_HOME } from './render3d.js';
+import { Scene } from './scene.js';
+import { Renderer3D, BATTLE_HOME, MENU_HOME } from './render3d.js';
 import { FlatScreen } from './screen.js';
 import { Speaker } from './audio.js';
 import { Room, relayUrl } from './net.js';
@@ -15,7 +14,7 @@ const COATS = [[0.95, 0.45, 0.24], [0.2, 0.62, 0.6], [0.55, 0.4, 0.85], [0.9, 0.
 const coatOf = (id) => COATS[[...id].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7) % COATS.length];
 const css = (c) => `rgb(${c.map((v) => Math.round(v * 255)).join(' ')})`;
 
-let gb = null, world = null, battle = null, session = null, renderer = null, view = 'new', fast = false, shown = null, saveTimer = 0, loading = 0;
+let gb = null, world = null, battle = null, menu = null, scene = null, session = null, renderer = null, view = 'new', fast = false, shown = null, saveTimer = 0, loading = 0;
 try { renderer = new Renderer3D(canvas); } catch (e) { console.error(e); view = 'flat'; }
 
 const prefs = (() => { try { return JSON.parse(localStorage.getItem('patchcord') ?? '{}'); } catch { return {}; } })();
@@ -42,8 +41,8 @@ async function insert(rom, { demo = false } = {}) {
 function boot(rom, save, next) {
   gb = new GameBoy(rom, { save, sampleRate: speaker.rate });
   session = next; room.gb = gb;
-  world = new World(gb); battle = new Battle(gb, world);
-  gb.onFrame = () => { if (battle.update()) world.suspend(); else { world.update(); world.list = world.sprites(); } };
+  scene = new Scene(gb); ({ world, battle, menu } = scene);
+  gb.onFrame = () => scene.update();
   owed = 0;
   if (session.demo) for (let i = 0; i < 20; i++) gb.runFrame(); // skip its blank start-up frames
   $('cart-name').textContent = session.name;
@@ -143,6 +142,20 @@ function quality(now) {
   return auto.detail;
 }
 
+/** The part of the view the menu panel leaves free, as [left, top, right, bottom] from 0 to 1. */
+function freeRoom() {
+  const all = canvas.getBoundingClientRect(), panel = $('flat').getBoundingClientRect(), name = $('hud-foe');
+  const left = (panel.left - all.left) / all.width, top = (panel.top - all.top) / all.height, low = name.hidden ? 0 : name.getBoundingClientRect().height / all.height + 0.02;
+  const pad = document.querySelector('.cross').getBoundingClientRect(), floor = pad.height ? (pad.top - all.top) / all.height : 0.97; // above the touch buttons
+  return left > top ? [0, 0.06, left, floor - low] : [0, 0.05, 1, top - 0.01 - low];
+}
+
+/** Keeps the pocket's name just below the bag. */
+function underBag() {
+  const name = $('hud-foe'), at = renderer.project(0, 0, 1);
+  if (!name.hidden && at) name.style.setProperty('--foot', `${at[1] * canvas.clientHeight}px`);
+}
+
 const labels = new Map();
 function drawLabels(friends) {
   const seen = new Set();
@@ -162,16 +175,18 @@ function frame(now) {
   pollGamepad();
   const dt = advance(now);
   if (!gb) return;
-  const fight = battle.active, deep = view !== 'flat' && renderer && (fight ? 'battle' : world.visible && 'world');
-  document.body.classList.toggle('flat', !deep);
+  const deep = view !== 'flat' && renderer ? scene.view : '', over = { menu, battle }[deep] ?? null;
+  document.body.classList.toggle('flat', !deep); document.body.classList.toggle('beside', deep === 'menu');
   $('flat').classList.toggle('crisp', view !== 'new');
-  if (shown !== gb.frame || deep !== frame.deep) { if (deep === 'battle') battle.read(); flat.draw(gb, { textOnly: !!deep, smooth: view === 'new', battle: deep === 'battle' ? battle : null }); shown = gb.frame; frame.deep = deep; }
+  // While a menu gives way to another screen its last picture stays up.
+  if ((shown !== gb.frame || deep !== frame.deep) && (deep !== 'menu' || menu.fresh)) { over?.read(); flat.draw(gb, { textOnly: !!deep, smooth: view === 'new', over }); shown = gb.frame; frame.deep = deep; }
   const friends = room.friendsOn(world.map, session.world, dt).map((p) => ({ ...p, coat: coatOf(p.id) }));
   if (!deep) { drawLabels([]); return; }
   const scale = Math.min(devicePixelRatio, 2) * quality(now), w = Math.round(canvas.clientWidth * scale), h = Math.round(canvas.clientHeight * scale);
   if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
   if (deep === 'battle') { renderer.renderBattle(gb, battle, { time: now / 1000, still }); drawLabels([]); return; }
+  if (deep === 'menu') { renderer.renderMenu(menu, { time: now / 1000, still, room: freeRoom() }); drawLabels([]); underBag(); return; }
   if (document.body.classList.contains('landing') && !still) { renderer.cam.yaw = Math.sin(now / 9000) * 0.5; renderer.cam.tilt = 0.7; renderer.cam.dist = 13; }
   renderer.render(gb, world, { friends, figures: $('figures').checked, coat: coatOf(room.id || 'me'), time: now / 1000 });
   drawLabels(friends);
@@ -216,14 +231,16 @@ function pollGamepad() {
 }
 
 const HOME = { yaw: 0, tilt: 0.86, dist: 11.5 };
-function resetCamera() { if (renderer) { Object.assign(renderer.cam, HOME); Object.assign(renderer.battleCam, BATTLE_HOME); } }
+function resetCamera() { if (renderer) { Object.assign(renderer.cam, HOME); Object.assign(renderer.battleCam, BATTLE_HOME); Object.assign(renderer.menuCam, MENU_HOME); } }
+/** The camera in use, with its limits: to the side, lowest, highest, nearest, farthest. */
+const camera = () => (scene?.view === 'menu' ? [renderer.menuCam, 0.9, 0.12, 0.9, 0.7, 1.5] : scene?.view === 'battle' ? [renderer.battleCam, 0.75, 0.12, 0.8, 7.5, 14] : [renderer.cam, 1.1, 0.42, 1.45, 6, 24]);
 canvas.onpointerdown = (e) => { canvas.setPointerCapture(e.pointerId); speaker.start(); };
 canvas.onpointermove = (e) => {
   if (!renderer || !canvas.hasPointerCapture(e.pointerId)) return;
-  const fight = battle?.active, c = fight ? renderer.battleCam : renderer.cam, [side, low, high] = fight ? [0.75, 0.12, 0.8] : [1.1, 0.42, 1.45];
+  const [c, side, low, high] = camera();
   c.yaw = Math.max(-side, Math.min(side, c.yaw - e.movementX * 0.005)); c.tilt = Math.max(low, Math.min(high, c.tilt + e.movementY * 0.004));
 };
-canvas.addEventListener('wheel', (e) => { e.preventDefault(); if (!renderer) return; const fight = battle?.active, c = fight ? renderer.battleCam : renderer.cam; c.dist = Math.max(fight ? 7.5 : 6, Math.min(fight ? 14 : 24, c.dist * Math.exp(e.deltaY * 0.001))); }, { passive: false });
+canvas.addEventListener('wheel', (e) => { e.preventDefault(); if (!renderer) return; const [c, , , , near, far] = camera(); c.dist = Math.max(near, Math.min(far, c.dist * Math.exp(e.deltaY * 0.001))); }, { passive: false });
 canvas.ondblclick = resetCamera;
 
 // ---- panel ----
@@ -243,7 +260,7 @@ $('pack').onchange = async (e) => {
   try { const pack = await loadPack(files); renderer.setOptions({ pack }); $('pack-state').textContent = `Pack loaded: ${pack.count} tiles.`; } catch (err) { $('pack-state').textContent = err.message; }
 };
 $('export-pack').onclick = async () => {
-  if (battle.mode) { $('pack-state').textContent = 'Finish the battle first. Tiles are exported from the map.'; return; }
+  if (battle.mode || menu.active) { $('pack-state').textContent = `${menu.active ? 'Close the menu' : 'Finish the battle'} first. Tiles are exported from the map.`; return; }
   const p = await exportPack(gb, world);
   if (!p.count) { $('pack-state').textContent = 'There are no map tiles to export on this screen.'; return; }
   download(p.png, `${fileName()}-tiles.png`); download(new Blob([p.json], { type: 'application/json' }), `${fileName()}-tiles.json`);

@@ -44,6 +44,13 @@ Battles are staged in 3D where the player was standing. The two pictures are cut
 given a rounded thickness, so they are still the art from the player's own ROM, and attack effects, shakes and
 faints carry over. Drag to turn the camera. To try it in Meadow, walk through the tall grass.
 
+## Bag and party
+
+Both menus open in the same clearing, with the game's own list on a panel beside it. The bag is cut out of the
+picture and swings round when another pocket opens. The creatures of the party stand in a group, and the selected
+one steps forward. They are the small icons the game shows in its list, given thickness. In Meadow, press B for
+the bag and Start for the party.
+
 ## Code
 
 | File | Role |
@@ -52,6 +59,9 @@ faints carry over. Drag to turn the camera. To try it in Meadow, walk through th
 | `public/js/link.js` | Link cable timing over a slow network |
 | `public/js/world.js` | Reads the loaded map and checks it against the screen |
 | `public/js/battle.js` | Recognises battles and takes the picture apart |
+| `public/js/menu.js` | Does the same for the bag and the party |
+| `public/js/cutout.js` | Cuts a drawing out of its background and gives it thickness |
+| `public/js/scene.js` | Decides which of these is on screen |
 | `public/js/models.js`, `render3d.js` | Models, scene building, WebGL 2 drawing |
 | `public/js/pack.js` | Texture pack export and import |
 | `server.js` | Static files and the room relay |
@@ -62,6 +72,7 @@ Run `npm test` for the tests, and `npm run demo` to rebuild the test cartridge.
 ## Known limits
 
 - Tested with purpose-made cartridges only, not yet with a real Gold or Silver ROM.
-- Full-screen menus, such as the bag and party, are shown in 2D, with smoothed pixels in Remastered.
-- Texture packs do not change the creatures in battles.
+- Other full screens, such as a creature's stats, the PC boxes and the town map, are shown in 2D, with smoothed
+  pixels in Remastered.
+- Texture packs do not change the creatures or the bag.
 - Other languages, Crystal and other games fall back to 2D.

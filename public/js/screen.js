@@ -10,19 +10,29 @@ export function epx(src, w, h, out) {
   }
 }
 
+const css = (c) => `rgb(${c & 255} ${(c >> 8) & 255} ${(c >> 16) & 255})`;
+
 export class FlatScreen {
-  /** `huds` are the two canvases for battle status boxes: the foe's and the player's. */
+  /** `huds` are two canvases for parts shown away from the rest: battle status boxes, or the name of the bag's pocket. */
   constructor(canvas, huds = []) {
     this.huds = huds; this.canvas = canvas; this.g = canvas.getContext('2d');
     this.base = new Uint32Array(W * H); this.mid = new Uint32Array(W * H * 4); this.big = new Uint32Array(W * H * 16);
     this.lut = Uint32Array.from({ length: 0x8000 }, (_, v) => { const c = (s) => Math.round(((v >> s) & 31) * 255 / 31); return (0xff000000 | (c(10) << 16) | (c(5) << 8) | c(0)) >>> 0; });
   }
-  /** `battle` shows only the names, bars and text of a battle. */
-  draw(gb, { textOnly, smooth, battle = null }) {
+  /** `over` is a battle or a menu, and shows only the parts that lie over its 3D scene. */
+  draw(gb, { textOnly, smooth, over = null }) {
     const { base, lut } = this, { front, frontMeta } = gb;
-    if (battle) {
-      for (let y = 0, i = 0; y < H; y++) for (let x = 0; x < W; x++, i++) base[i] = battle.mask[(y >> 3) * 20 + (x >> 3)] ? lut[front[i]] : 0;
-      for (const hud of battle.huds) {
+    if (over) {
+      const src = over.under ? gb.frontUnder : front; // menus leave out the creatures, which stand in the scene
+      for (let y = 0, i = 0; y < H; y++) for (let x = 0; x < W; x++, i++) base[i] = over.mask[(y >> 3) * 20 + (x >> 3)] ? lut[src[i]] : 0;
+      const paper = (pal) => lut[gb.bgPal[pal * 8] | ((gb.bgPal[pal * 8 + 1] & 0x7f) << 8)];
+      this.canvas.style.setProperty('--paper', css(paper(0)));
+      if (over.slide) {
+        const { area: [c0, r0, c1, r1], from, by } = over.slide, x0 = c0 * 8, w = (c1 + 1 - c0) * 8;
+        for (let y = r0 * 8; y < (r1 + 1) * 8; y++) { const o = y * W; base.fill(paper(0), o + x0, o + x0 + w); for (let x = from * 8; x <= c1 * 8 + 7; x++) base[o + x - by * 8] = lut[src[o + x]]; }
+      }
+      for (const hud of over.huds) {
+        if (hud.pal !== undefined) continue; // drawn by label()
         const [c0, r0, c1, r1] = hud, L = c0 * 8, T = r0 * 8, R = c1 * 8 + 7, B = r1 * 8 + 7;
         if (!hud.covered && !hud.sprites) for (let y = T; y <= B; y++) for (let x = L; x <= R; x++) if (base[y * W + x]) base[y * W + x] = lut[gb.frontUnder[y * W + x]];
         if (hud.covered) for (let j = 0; j < 4; j++) for (let k = 0; k < [4, 2, 1, 1][j]; k++) for (const x of [L + k, R - k]) for (const y of [T + j, B - j]) base[y * W + x] = 0;
@@ -34,15 +44,27 @@ export class FlatScreen {
     const image = new ImageData(new Uint8ClampedArray(px.buffer), w, h), k = w / W * 8;
     this.g.putImageData(image, 0, 0);
     this.huds.forEach((hud, who) => {
-      const box = battle?.huds.find((b) => b.who === who && !b.covered);
+      const box = over?.huds.find((b) => b.who === who && !b.covered);
       hud.hidden = !box; hud.classList.toggle('crisp', !smooth);
       if (!box) return;
+      hud.style.setProperty('--wide', (box[2] + 1 - box[0]) * 8);
       const [x, y, r, b] = box, bw = (r + 1 - x) * k, bh = (b + 1 - y) * k;
       if (hud.width !== bw || hud.height !== bh) { hud.width = bw; hud.height = bh; }
+      if (box.pal !== undefined) { this.label(hud, gb, box, smooth); return; }
       hud.getContext('2d').putImageData(image, -x * k, -y * k, x * k, y * k, bw, bh);
       this.g.clearRect(x * k, y * k, bw, bh);
-      const c = this.lut[gb.bgPal[16] | ((gb.bgPal[17] & 0x7f) << 8)]; // the boxes' own paper colour, for the padding
-      hud.style.background = `rgb(${c & 255} ${(c >> 8) & 255} ${(c >> 16) & 255})`;
+      hud.style.background = css(this.lut[gb.bgPal[16] | ((gb.bgPal[17] & 0x7f) << 8)]); // the boxes' own paper colour, for the padding
     });
+  }
+
+  /** A part of the frame on a canvas of its own. */
+  label(hud, gb, [c0, r0, c1, r1], smooth) {
+    const w = (c1 + 1 - c0) * 8, h = (r1 + 1 - r0) * 8, px = new Uint32Array(w * h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) px[y * w + x] = this.lut[gb.frontUnder[(r0 * 8 + y) * W + c0 * 8 + x]];
+    let out = px, k = 1;
+    if (smooth) { const mid = new Uint32Array(w * h * 4); out = new Uint32Array(w * h * 16); epx(px, w, h, mid); epx(mid, w * 2, h * 2, out); k = 4; }
+    if (hud.width !== w * k || hud.height !== h * k) { hud.width = w * k; hud.height = h * k; }
+    hud.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(out.buffer), w * k, h * k), 0, 0);
+    hud.style.background = css(px[0]);
   }
 }
