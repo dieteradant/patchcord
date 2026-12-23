@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Patchcord</title>
+<meta name="description" content="Play your own Game Boy Color cartridges in 3D, with friends on the other end of the cable.">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="js/main.js"></script>
+</head>
+<body class="landing">
+<main id="stage">
+  <canvas id="world" aria-label="3D view of the game"></canvas>
+  <canvas id="flat" width="160" height="144" aria-label="Game screen"></canvas>
+  <div id="labels" aria-hidden="true"></div>
+  <p id="note" role="status"></p>
+  <div id="ask" hidden>
+    <p id="ask-text"></p>
+    <button id="ask-yes" class="primary">Plug in</button><button id="ask-no">Not now</button>
+  </div>
+  <div id="pad">
+    <div class="cross">
+      <button data-key="up" aria-label="Up">▲&#xFE0E;</button><button data-key="left" aria-label="Left">◀&#xFE0E;</button>
+      <button data-key="right" aria-label="Right">▶&#xFE0E;</button><button data-key="down" aria-label="Down">▼&#xFE0E;</button>
+    </div>
+    <div class="small"><button data-key="select">Select</button><button data-key="start">Start</button></div>
+    <div class="ab"><button data-key="b">B</button><button data-key="a">A</button></div>
+  </div>
+</main>
+
+<section id="landing">
+  <h1>Patchcord</h1>
+  <p class="lead">Play your own Game Boy Color cartridge in 3D, with a friend on the other end of the cable.</p>
+  <label id="drop" class="slot">
+    <input id="rom" type="file" accept=".gb,.gbc,.bin">
+    <strong>Choose your ROM file</strong>
+    <span>or drop it here (.gbc or .gb)</span>
+  </label>
+  <button id="resume" class="primary" hidden></button>
+  <button id="play-demo">Play the test cartridge</button>
+  <p class="fine">Your ROM and saves stay in this browser. The 3D view is made for the English Gold and Silver versions; other games play in 2D. No games are included, so use a copy of a cartridge you own.</p>
+  <p id="error" role="alert"></p>
+</section>
+
+<button id="menu" aria-expanded="false" aria-controls="panel">Menu</button>
+<aside id="panel" aria-label="Settings" hidden>
+  <section>
+    <h2 id="cart-name"></h2>
+    <p id="save-state" class="fine"></p>
+    <div class="row"><button id="export-save">Download save</button><label class="button">Load save<input id="import-save" type="file" accept=".sav,.srm"></label></div>
+    <div class="row"><button id="eject">Change cartridge</button></div>
+  </section>
+  <section>
+    <h2>Play together</h2>
+    <form id="join">
+      <label>Your name<input id="name" maxlength="14" autocomplete="nickname" required></label>
+      <label>Room code<input id="room" maxlength="8" minlength="4" pattern="[A-Za-z0-9]{4,8}" autocapitalize="characters" autocomplete="off" required></label>
+      <div class="row"><button class="primary">Join room</button><button type="button" id="create">New room</button></div>
+    </form>
+    <div id="in-room" hidden>
+      <p>Room <strong id="code"></strong></p>
+      <div class="row"><button id="copy">Copy invite link</button><button id="leave">Leave</button></div>
+      <ul id="peers"></ul>
+      <p class="fine" id="cable-hint"></p>
+    </div>
+  </section>
+  <section>
+    <h2>Picture</h2>
+    <fieldset id="view"><legend>View</legend>
+      <label><input type="radio" name="view" value="new" checked>Remastered 3D</label>
+      <label><input type="radio" name="view" value="pixel">Pixel 3D</label>
+      <label><input type="radio" name="view" value="flat">Original 2D</label>
+    </fieldset>
+    <label class="check"><input type="checkbox" id="figures">Show me as a 3D figure</label>
+    <p class="fine">Drag to turn the camera, scroll to zoom, double-click to reset.</p>
+    <div class="row"><label class="button">Load texture pack<input id="pack" type="file" accept=".json,.png,.webp" multiple></label><button id="export-pack">Export tiles</button></div>
+    <p class="fine" id="pack-state">Export this map’s tiles, repaint them, and load both files back.</p>
+  </section>
+  <section>
+    <h2>Sound and controls</h2>
+    <label>Volume<input id="volume" type="range" min="0" max="1" step="0.01" value="0.6"></label>
+    <dl><dt>Move</dt><dd>Arrow keys</dd><dt>A / B</dt><dd>X / Z</dd><dt>Start / Select</dt><dd>Enter / Shift</dd><dt>Fast forward</dt><dd>Hold Space</dd></dl>
+  </section>
+</aside>
+</body>
+</html>

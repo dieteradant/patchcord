@@ -1,0 +1,13 @@
+{
+  "name": "patchcord",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Browser Game Boy Color emulator with an online link cable and a 3D world renderer. Bring your own ROM.",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test \"test/*.test.js\"",
+    "demo": "node tools/build-demo.js"
+  }
+}

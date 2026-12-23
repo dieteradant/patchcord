@@ -1,0 +1,9 @@
+node_modules/
+.DS_Store
+.claude/
+
+# Never commit games or saves; only the project's own demo cartridge
+*.gb
+*.gbc
+*.sav
+!public/demo/meadow.gbc
