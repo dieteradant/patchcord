@@ -52,3 +52,13 @@ test('scene geometry is finite and has a tree per tree cell', () => {
   assert.equal(s.mesh.length % (FLOATS * 3), 0);
   assert.ok(s.mesh.every(Number.isFinite));
 });
+
+test('a game saved at the edge of the map starts in 3D', () => {
+  const rom = buildDemo(), old = new GameBoy(rom);
+  for (const [x, y] of [[12, 3], [2, 7], [13, 12]]) {
+    old.cart.ram.set([0x5a, x, y]);
+    const gb = new GameBoy(rom, { save: old.cart.exportSave() }), w = new World(gb);
+    for (let i = 0; i < 20; i++) { gb.runFrame(); w.update(); }
+    assert.ok(w.visible, `at ${x},${y}`); assert.deepEqual([w.px, w.py], [x * 16, y * 16]);
+  }
+});

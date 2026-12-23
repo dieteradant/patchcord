@@ -8,11 +8,15 @@
 html, body { height: 100%; overflow: hidden; }
 body { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
 
-#stage { position: fixed; inset: 0; touch-action: none; }
+#stage { position: fixed; inset: 0; touch-action: none; container-type: size; }
 #world { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; }
 #world:active { cursor: grabbing; }
-#flat { position: absolute; inset: 0; margin: auto auto 2vh; pointer-events: none; height: min(78%, 88vw); aspect-ratio: 160 / 144; max-width: 100%; }
-#flat.crisp { image-rendering: pixelated; }
+#flat { position: absolute; inset: 0; margin: auto auto var(--rise, 2vh); pointer-events: none; height: min(78%, 88vw); aspect-ratio: 160 / 144; max-width: 100%; }
+#flat.crisp, .hud.crisp { image-rendering: pixelated; }
+/* Battle status boxes, moved out of the way of the fight. --dot is one Game Boy pixel. */
+.hud { --dot: calc(min(78cqh, 88cqw) / 144); position: absolute; box-sizing: content-box; width: calc(88 * .82 * var(--dot)); padding: calc(4 * var(--dot)) calc(3 * var(--dot)) calc(2 * var(--dot)); border-radius: calc(5 * var(--dot)); pointer-events: none; }
+#hud-foe { left: 2.5cqw; top: 3cqh; }
+#hud-mine { right: 2.5cqw; bottom: calc(var(--rise, 2vh) + 1cqh + 48 * var(--dot)); }
 body.flat #world { visibility: hidden; }
 body.flat #flat { margin: auto; height: min(94%, 86.4vw); border-radius: 6px; }
 
@@ -79,6 +83,7 @@ dt { color: var(--quiet); }
   .small button { bottom: 0; min-height: 34px; padding: 4px 10px; font-size: 13px; } .small [data-key=select] { right: calc(50% + 4px); bottom: 10px; } .small [data-key=start] { left: calc(50% + 4px); bottom: 10px; }
   body.flat #flat { margin-top: 64px; }
 }
+@media (pointer: coarse) and (orientation: portrait) { body:not(.landing) #stage { --rise: 206px; } } /* text above the buttons */
 @media (max-width: 640px) {
   #landing { left: 16px; top: auto; bottom: 16px; translate: none; padding: 22px; max-height: 72dvh; }
   h1 { font-size: 32px; }

@@ -3,6 +3,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { assemble, finishHeader } from './asm.js';
+import { LAMPSNAIL, TEAPOT } from './creatures.js';
 
 export const MAP = [
   'TTTTTTTTTTTTTTTT',
@@ -67,12 +68,13 @@ const BACK_TL = art('00000333 00003222 00032222 00032222 00032222 00032222 00032
 const SIDE_L = art('00000333 00003222 00032222 00031122 00311112 00313112 00313111 00031111');
 const SIDE_R = art('33000000 22300000 22230000 22230000 22230000 22230000 12300000 13000000');
 const HEART = art('00000000 03303300 32232230 32222230 32222230 03222300 00323000 00030000');
-const OBJ_TILES = [FIG_TL, flip(FIG_TL), FIG_BL, flip(FIG_BL), BACK_TL, flip(BACK_TL), SIDE_L, SIDE_R, HEART];
+const DROP = art('00033000 00033000 00311300 00311300 03101230 03112230 03222230 00333300');
+const OBJ_TILES = [FIG_TL, flip(FIG_TL), FIG_BL, flip(FIG_BL), BACK_TL, flip(BACK_TL), SIDE_L, SIDE_R, HEART, DROP];
 
 // 5x5 letters, two hex digits per row
 const FONT = {
-  A: '0e111f1111', C: '0f1010100f', D: '1e1111111e', E: '1f101e101f', H: '11111f1111', M: '111b151111',
-  N: '1119151311', O: '0e1111110e', R: '1e111e1211', S: '0f100e011e', T: '1f04040404', W: '1111151b11', ':': '0004000400',
+  A: '0e111f1111', B: '1e111e111e', C: '0f1010100f', D: '1e1111111e', E: '1f101e101f', H: '11111f1111', I: '0e0404040e', L: '101010101f', M: '111b151111',
+  N: '1119151311', O: '0e1111110e', P: '1e111e1010', R: '1e111e1211', S: '0f100e011e', T: '1f04040404', U: '111111110e', W: '1111151b11', ':': '0004000400',
 };
 const glyph = (ch) => from((x, y) => (FONT[ch] && y > 0 && y < 6 && x > 0 && x < 6
   && (parseInt(FONT[ch].slice((y - 1) * 2, y * 2), 16) >> (5 - x)) & 1 ? 3 : 0));
@@ -91,6 +93,27 @@ const db = (label, bytes) => {
   for (let i = 0; i < bytes.length; i += 16) s += ` db ${bytes.slice(i, i + 16).join(',')}\n`;
   return s;
 };
+
+// ---- the battle screen, laid out the way Gold and Silver do it ----
+const cut = (pic, n) => Array.from({ length: n * n }, (_, i) => pic.slice((i % n) * 8, (i % n) * 8 + 8).map((r) => r.slice(Math.floor(i / n) * 8, Math.floor(i / n) * 8 + 8)));
+const corner = (fx, fy) => from((x, y) => { const X = fx ? 7 - x : x, Y = fy ? 7 - y : y, a = fx ? 4 : 3, b = fy ? 4 : 3; return (X === a && Y > b) || (Y === b && X > a) || (X === a + 1 && Y === b + 1) ? 3 : 0; });
+const HP_FULL = from((x, y) => (y === 2 || y === 5 ? 3 : y > 2 && y < 5 ? 1 : 0)), HP_NONE = from((x, y) => (y === 2 || y === 5 ? 3 : 0));
+const HP = 0x60; // empty, full
+
+function battleScreen(letter) {
+  const tiles = Array.from({ length: 18 }, () => new Array(32).fill(0x7f)), pals = Array.from({ length: 18 }, () => new Array(32).fill(2));
+  for (let c = 0; c < 7; c++) for (let r = 0; r < 7; r++) tiles[r][12 + c] = c * 7 + r;
+  for (let c = 0; c < 6; c++) for (let r = 0; r < 6; r++) tiles[6 + r][2 + c] = 0x31 + c * 6 + r;
+  const text = (c, r, s) => [...s].forEach((ch, i) => { tiles[r][c + i] = ch === ' ' ? 0x7f : letter(ch); });
+  text(1, 0, 'LAMPSNAIL'); text(2, 2, 'HP'); text(11, 7, 'TEAPOT'); text(10, 9, 'HP');
+  for (let i = 0; i < 6; i++) tiles[2][4 + i] = tiles[9][12 + i] = HP + 1;
+  for (let c = 1; c < 19; c++) tiles[12][c] = tiles[17][c] = 0x7a;
+  for (let r = 13; r < 17; r++) tiles[r][0] = tiles[r][19] = 0x7c;
+  tiles[12][0] = 0x79; tiles[12][19] = 0x7b; tiles[17][0] = 0x7d; tiles[17][19] = 0x7e;
+  text(2, 14, 'A: POUR TEA'); text(2, 16, 'B: RUN');
+  for (let r = 0; r < 18; r++) for (let c = 0; c < 20; c++) pals[r][c] = r > 11 ? 7 : c < 10 ? (r < 4 ? 2 : 0) : r < 7 ? 1 : r === 11 && c < 19 ? 4 : 3;
+  return { tiles: tiles.flat(), pals: pals.flat() };
+}
 
 export function buildDemo() {
   const rom = new Uint8Array(0x10000);
@@ -124,11 +147,20 @@ export function buildDemo() {
     const name = CELLS[MAP[ty >> 1][tx >> 1]][(ty & 1) * 2 + (tx & 1)];
     bgMap.push(id[name]); bgAttr.push(TILES[name][0]);
   }
+  const tall = [...MAP.join('')].map((c) => (c === 'H' ? 1 : 0));
   const solid = [...MAP.join('')].map((c) => ([0x00, 0x18].includes(CELLS[c][4]) ? 0 : 1));
 
   const chars = [' ', ...Object.keys(FONT)];
   const fontData = chars.flatMap((c) => encode(glyph(c)));
   const win = ['', ' MEADOW TEST CART', ' A: SEND A HEART', ''].flatMap((s) => [...s.padEnd(20)].map((c) => 0x80 + chars.indexOf(c)));
+
+  const screen = battleScreen((c) => 0x80 + chars.indexOf(c));
+  const pics = [...cut(LAMPSNAIL, 7), ...cut(TEAPOT, 6)].flatMap(encode);
+  const boxTiles = [corner(0, 0), from((x, y) => (y === 3 ? 3 : 0)), corner(1, 0), from((x) => (x === 3 ? 3 : 0)), corner(0, 1), corner(1, 1), from(() => 0)];
+  const battlePals = [
+    'f8f8f8', '98c8f8', '4070c0', '101830', 'f8f8f8', 'f8c058', 'b86030', '301010',
+    'f8f8f8', '50c858', '606060', '181818', 'f8f8f8', '50c858', '606060', '181818', 'f8f8f8', '58a0f0', '606060', '181818',
+  ].flatMap(rgb);
 
   const bgPals = [
     'f8f8f8', 'b0b0b0', '686868', '181818', 'f8f0e0', 'd8b898', 'a05848', '402028',
@@ -138,7 +170,7 @@ export function buildDemo() {
   ].flatMap(rgb);
   const objPals = [
     'ffffff', 'f8c8a0', '3878d8', '181830', 'ffffff', 'f8c8a0', 'd86830', '301818',
-    'ffffff', 'f8a0b0', 'f04868', '781830',
+    'ffffff', 'f8a0b0', 'f04868', '781830', 'ffffff', 'b8e8f8', '58a8f0', '103868',
   ].flatMap(rgb);
 
   rom.set(palMap, 0x8000); rom.set(metatiles, 0x9000); rom.set(collisions, 0xa000);
@@ -151,6 +183,8 @@ export function buildDemo() {
   assemble(`
  org $40
  jp VBlank
+ org $48
+ jp Stat
  org $58
  jp Serial
  org $150
@@ -167,20 +201,14 @@ Clear: xor a
  ld a,b
  or c
  jr nz,Clear
-${io('$68', '$80')} ld hl,BgPals
- ld b,64
-.bg: ld a,[hl+]
- ldh [$69],a
- dec b
- jr nz,.bg
 ${io('$6a', '$80')} ld hl,ObjPals
- ld b,24
+ ld b,32
 .obj: ld a,[hl+]
  ldh [$6b],a
  dec b
  jr nz,.obj
-${copy('Tiles', '$9000', tileData.length)}${copy('Font', '$8800', fontData.length)}
-${copy('ObjTiles', '$8000', OBJ_TILES.length * 16)}${copy('BgMap', '$9800', 1024)}
+${copy('Font', '$8800', fontData.length)}
+${copy('ObjTiles', '$8000', OBJ_TILES.length * 16)} call LoadWorld
  ld hl,Win
  ld de,$9c00
  ld a,4
@@ -193,13 +221,13 @@ ${copy('ObjTiles', '$8000', OBJ_TILES.length * 16)}${copy('BgMap', '$9800', 1024
  pop af
  dec a
  jr nz,.winrow
-${io('$4f', 1)}${copy('BgAttr', '$9800', 1024)} ld hl,$9c00
+${io('$4f', 1)} ld hl,$9c00
  ld b,128
  ld a,7
 .wattr: ld [hl+],a
  dec b
  jr nz,.wattr
-${io('$4f', 0)}${copy('MapBuf', 'wBlocks', 196)}
+${io('$4f', 0)}
 ${set('wMapHeight', 8)}${set('wMapWidth', 8)}${set('wEnvironment', 1)}${set('wMapGroup', 1)}${set('wMapNumber', 4)}
 ${set('wBlocksBank', 2)}${set('wCollBank', 2)}${set('wBlocksAddr+1', '$50')}${set('wCollAddr+1', '$60')}${set('wPalettes+1', '$40')}
  ; the position is saved in battery RAM behind a marker byte
@@ -213,28 +241,161 @@ ${set('$0000', 10)} ld a,[$a000]
  jr .placed
 .fresh:
 ${set('wX', 6)}${set('wY', 8)}
-.placed: ld a,[wX]
- sub 4
- swap a
- ld [vScx],a
- ld a,[wY]
- sub 4
- swap a
- ld [vScy],a
+.placed: call SetScroll
 ${set('vWin', 144)}${io('$4a', 144)}${io('$4b', 7)}${io('$40', '$e3')}${io('$01', 0)}${io('$02', '$80')}
-${io('$24', '$77')}${io('$25', '$22')}${io('$ff', 9)}${io('$0f', 0)} ei
+${io('$45', 56)}${io('$24', '$77')}${io('$25', '$22')}${io('$ff', 11)}${io('$0f', 0)} ei
 Main: ld a,[vTick]
  and a
  jr z,.idle
  xor a
  ld [vTick],a
  call Pad
+ ld a,[wBattleMode]
+ and a
+ jr nz,.fight
  call Walk
- call Sprites
+ ld a,[wBattleMode]
+ and a
+ call z,Sprites
+ jr Main
+.fight: call Battle
  jr Main
 .idle: halt
  nop
  jr Main
+
+LoadWorld:
+${io('$68', '$80')} ld hl,BgPals
+ ld b,64
+.bg: ld a,[hl+]
+ ldh [$69],a
+ dec b
+ jr nz,.bg
+${copy('Tiles', '$9000', tileData.length)}${copy('BgMap', '$9800', 1024)}${io('$4f', 1)}${copy('BgAttr', '$9800', 1024)}${io('$4f', 0)}${copy('MapBuf', 'wBlocks', 196)} ret
+
+SetScroll: ld a,[wX]
+ sub 4
+ swap a
+ and $f0
+ ld [vScx],a
+ ld a,[wY]
+ sub 4
+ swap a
+ and $f0
+ ld [vScy],a
+ ret
+
+LcdOff: ldh a,[$44]
+ cp 145
+ jr nz,LcdOff
+${io('$40', 0)} ld hl,$c300
+ ld b,160
+ xor a
+.oam: ld [hl+],a
+ dec b
+ jr nz,.oam
+ ret
+
+; the fourth step in tall grass starts a battle, which reuses the map's memory and tiles as the real games do
+StartBattle: call LcdOff
+${set('wBattleMode', 1)}${set('vHp', 6)}${set('vAnim', 0)}${set('vOver', 0)}${set('vScx', 0)}${set('vScy', 0)}${set('vWin', 144)}
+ ld hl,wBlocks
+ ld b,196
+ ld a,$a5
+.wreck: ld [hl+],a
+ dec b
+ jr nz,.wreck
+${io('$68', '$80')} ld hl,BattlePals
+ ld b,40
+.pal: ld a,[hl+]
+ ldh [$69],a
+ dec b
+ jr nz,.pal
+${copy('Pics', '$9000', pics.length)}${copy('HpTiles', `$${(0x9000 + HP * 16).toString(16)}`, 32)}${copy('BoxTiles', '$9790', 112)}${copy('BattleMap', '$9800', 576)}
+${io('$4f', 1)}${copy('BattleAttr', '$9800', 576)}${io('$4f', 0)}${io('$42', 0)}${io('$43', 0)}${io('$41', '$40')}${io('$0f', 0)}${io('$40', '$e3')} ret
+
+EndBattle: call LcdOff
+${io('$41', 0)}${set('wBattleMode', 0)}${set('vSteps', 0)} call LoadWorld
+ call SetScroll
+ call Sprites
+${io('$0f', 0)}${io('$40', '$e3')} ret
+
+Stat: push af
+ xor a
+ ldh [$43],a
+ pop af
+ reti
+
+Battle: ld a,[vOver]
+ and a
+ jr z,.on
+ dec a
+ ld [vOver],a
+ jp z,EndBattle
+ ret
+.on: ld a,[vAnim]
+ and a
+ jr nz,.anim
+ ld a,[vNew]
+ bit 1,a
+ jp nz,EndBattle
+ bit 0,a
+ ret z
+${set('vAnim', 40)}${io('$16', '$80')}${io('$17', '$a2')}${io('$18', '$06')}${io('$19', '$87')} ret
+.anim: dec a
+ ld [vAnim],a
+ cp 16
+ jr c,.shake
+ ; the drop flies from (48,72) towards (120,24)
+ ld b,a
+ ld a,40
+ sub b
+ ld c,a
+ ld hl,$c300
+ add a
+ ld b,a
+ ld a,88
+ sub b
+ ld [hl+],a
+ ld a,c
+ add a
+ add c
+ add 56
+ ld [hl+],a
+${put(9, 3)} ret
+.shake: ld b,a
+ xor a
+ ld [$c300],a
+ ld a,b
+ and 2
+ dec a
+ ld [vScx],a
+ ld a,b
+ and a
+ ret nz
+ ld [vScx],a
+ ld a,[vHp]
+ sub 2
+ ld [vHp],a
+ ld l,a
+ ld h,0
+ ld de,$9844
+ add hl,de
+${put(HP, HP)} ld a,[vHp]
+ and a
+ ret nz
+${set('vOver', 50)} ld hl,$980c
+ ld c,7
+.gone: ld b,7
+ ld a,$7f
+.cell: ld [hl+],a
+ dec b
+ jr nz,.cell
+ ld de,25
+ add hl,de
+ dec c
+ jr nz,.gone
+ ret
 
 Copy: ld a,[hl+]
  ld [de],a
@@ -356,7 +517,15 @@ ${set('$a000', '$5a')} ld a,c
  ld a,b
  add a
  ld [vDy],a
-${set('vStep', 8)}
+${set('vStep', 8)} ld h,hi(Tall)
+ ld a,[wY]
+ swap a
+ ld l,a
+ ld a,[wX]
+ add l
+ ld l,a
+ ld a,[hl]
+ ld [vTall],a
 .move: ld a,[vStep]
  dec a
  ld [vStep],a
@@ -370,7 +539,18 @@ ${set('vStep', 8)}
  ld a,[vScy]
  add b
  ld [vScy],a
- ret
+ ld a,[vStep]
+ and a
+ ret nz
+ ld a,[vTall]
+ and a
+ ret z
+ ld a,[vSteps]
+ inc a
+ ld [vSteps],a
+ cp 4
+ ret nz
+ jp StartBattle
 
 Sprites: ld a,[wFacing]
  srl a
@@ -423,14 +603,19 @@ ${put(76, 8, 2)} ret
 FaceTab: db 0,1,0, 4,5,0, 6,7,0, 7,6,$20
 ${db('BgPals', bgPals)}${db('ObjPals', objPals)}${db('Tiles', tileData)}${db('Font', fontData)}
 ${db('ObjTiles', OBJ_TILES.flatMap(encode))}${db('BgMap', bgMap)}${db('BgAttr', bgAttr)}${db('Win', win)}${db('MapBuf', mapBuf)}
+ org $3e00
+${db('Tall', tall)}
  org $3f00
 ${db('Solid', solid)}
+ org $4000
+${db('Pics', pics)}${db('BoxTiles', boxTiles.flatMap(encode))}${db('HpTiles', [HP_NONE, HP_FULL].flatMap(encode))}${db('BattleMap', screen.tiles)}${db('BattleAttr', screen.pals)}${db('BattlePals', battlePals)}
 `, rom, {
     equ: {
       wBlocks: 0xc700, wEnvironment: 0xd083, wMapHeight: 0xd087, wMapWidth: 0xd088,
       wBlocksBank: 0xd0c5, wBlocksAddr: 0xd0c6, wCollBank: 0xd0c8, wCollAddr: 0xd0c9, wPalettes: 0xd0cf,
       wFacing: 0xd205, wMapGroup: 0xda00, wMapNumber: 0xda01, wY: 0xda02, wX: 0xda03,
       vTick: 0xc100, vScx: 0xc101, vScy: 0xc102, vWin: 0xc103, vKeys: 0xc104, vNew: 0xc105,
+      wBattleMode: 0xd116, vHp: 0xc10a, vAnim: 0xc10b, vOver: 0xc10c, vTall: 0xc10d, vSteps: 0xc10e,
       vStep: 0xc106, vDx: 0xc107, vDy: 0xc108, vHeart: 0xc109,
     },
   });

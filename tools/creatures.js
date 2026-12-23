@@ -1,0 +1,48 @@
+// Two original creatures for the test cartridge, drawn from simple shapes into four shades:
+// a snail with a lantern for a shell (from the front) and a walking teapot (from behind).
+const ell = (cx, cy, rx, ry, o = {}) => ({ ...o, hit: (x, y) => { const u = (x - cx) / rx, v = (y - cy) / ry, d = u * u + v * v; return d <= 1 ? [u, v, Math.sqrt(1 - d)] : null; } });
+const tube = (pts, r, o = {}) => ({ ...o, hit: (x, y) => { // a thick bent line, thinning towards its end
+  let best = null, low = 1;
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const [ax, ay] = pts[i], [bx, by] = pts[i + 1], dx = bx - ax, dy = by - ay, t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy)));
+    const R = r[0] + (r[1] - r[0]) * ((i + t) / (pts.length - 1)), u = (x - ax - dx * t) / R, v = (y - ay - dy * t) / R, d = u * u + v * v;
+    if (d <= low) { low = d; best = [u, v, Math.sqrt(1 - d)]; }
+  }
+  return best;
+} });
+
+function paint(size, shapes) {
+  const at = (x, y) => { for (let i = shapes.length - 1; i >= 0; i--) { const h = shapes[i].hit(x + 0.5, y + 0.5); if (h) return [i, h]; } return null; };
+  return Array.from({ length: size }, (_, y) => Array.from({ length: size }, (_, x) => {
+    const p = at(x, y);
+    if (!p) return 0;
+    const [i, [u, v, w]] = p, s = shapes[i];
+    if (s.flat !== undefined) return s.flat;
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      if (y + dy >= size) continue; // cut off by the edge of the picture, not an outline
+      const q = at(x + dx, y + dy);
+      if (!q || (q[0] < i && shapes[q[0]].flat === undefined)) return 3;
+    }
+    const lit = -u * 0.5 - v * 0.6 + w * 0.6 + (s.tone ?? 0) + ((x + y) & 1 ? 0.07 : -0.07);
+    return lit > 0.72 ? 0 : lit > 0.12 ? 1 : 2;
+  }).join(''));
+}
+
+export const LAMPSNAIL = paint(56, [
+  tube([[46, 50], [54, 53]], [5, 1.5]),
+  ell(29, 49, 23, 6.5),
+  ell(33, 27, 19, 20, { tone: -0.25 }), ell(33, 27, 12.5, 13.5, { tone: 0.35 }), ell(33, 28, 6, 7.5, { flat: 0 }),
+  ell(33, 30, 3, 4.5, { flat: 1 }),
+  tube([[26, 8], [33, 2], [40, 8]], [2.2, 2.2], { tone: -0.3 }),
+  tube([[12, 50], [10, 40], [12, 33]], [7.5, 6.5]),
+  tube([[8, 30], [4, 21]], [2, 1.7]), tube([[15, 29], [17, 19]], [2, 1.7]),
+  ell(4, 19, 3.6, 3.8), ell(17, 17, 3.6, 3.8), ell(3.5, 19.5, 1.5, 2, { flat: 3 }), ell(16.5, 17.5, 1.5, 2, { flat: 3 }),
+  tube([[6, 40], [9, 42], [13, 41]], [0.8, 0.8], { flat: 3 }),
+]);
+
+export const TEAPOT = paint(48, [
+  tube([[38, 34], [44, 31], [43, 20], [36, 21]], [2.8, 2.4], { tone: -0.2 }),
+  tube([[12, 36], [4, 30], [3, 18]], [5, 2.6]),
+  ell(24, 37, 18.5, 18), ell(24, 41, 9, 11, { tone: -0.35 }), ell(24, 40, 5.5, 7, { tone: 0.3 }),
+  ell(24, 19.5, 11.5, 5, { tone: 0.15 }), ell(24, 12.5, 3.6, 3.6, { tone: 0.1 }),
+]);

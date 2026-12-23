@@ -52,6 +52,9 @@ export class GameBoy {
     this.meta = new Uint8Array(160 * 144);  // bits 0-2 background palette, 3 window, 4 sprite on top
     this.front = new Uint16Array(160 * 144);
     this.frontMeta = new Uint8Array(160 * 144);
+    // For taking a picture apart: background colour under any sprite, and the tile (bits 0-9) and shade (10-11) it came from.
+    this.under = new Uint16Array(160 * 144); this.cells = new Uint16Array(160 * 144);
+    this.frontUnder = new Uint16Array(160 * 144); this.frontCells = new Uint16Array(160 * 144);
     this.bgIdx = new Uint8Array(160);
     this.bgPri = new Uint8Array(160);
 
@@ -141,7 +144,7 @@ export class GameBoy {
 
   present() {
     this.front.set(this.fb);
-    this.frontMeta.set(this.meta);
+    this.frontMeta.set(this.meta); this.frontUnder.set(this.under); this.frontCells.set(this.cells);
     this.frame++;
     if (this.onFrame) this.onFrame();
   }
@@ -186,7 +189,7 @@ export class GameBoy {
   // ---- picture ----
 
   renderLine() {
-    const ly = this.ly, row = ly * 160, { vram, fb, meta, bgIdx, bgPri, lcdc, cgb } = this;
+    const ly = this.ly, row = ly * 160, { vram, fb, meta, under, cells, bgIdx, bgPri, lcdc, cgb } = this;
     const bgOn = cgb || lcdc & 1;
     const signed = !(lcdc & 0x10);
     const winOn = (lcdc & 0x20) && (cgb || lcdc & 1) && ly >= this.wy && this.wx < 167;
@@ -204,13 +207,14 @@ export class GameBoy {
         const ci = ((vram[base] >> bit) & 1) | (((vram[base + 1] >> bit) & 1) << 1);
         const p = (attr & 7) * 8 + ci * 2;
         bgIdx[x] = ci; bgPri[x] = attr & 0x80;
-        fb[row + x] = pal[p] | ((pal[p + 1] & 0x7f) << 8);
+        fb[row + x] = under[row + x] = pal[p] | ((pal[p + 1] & 0x7f) << 8);
+        cells[row + x] = (base >> 4) | (ci << 10);
         meta[row + x] = (attr & 7) | (isWin ? 8 : 0);
       }
     };
 
     if (bgOn) span(0, Math.max(0, Math.min(160, winX)), lcdc & 8 ? 0x1c00 : 0x1800, this.scx, (this.scy + ly) & 255, false);
-    else { bgIdx.fill(0); bgPri.fill(0); fb.fill(0x7fff, row, row + 160); meta.fill(0, row, row + 160); }
+    else { bgIdx.fill(0); bgPri.fill(0); fb.fill(0x7fff, row, row + 160); meta.fill(0, row, row + 160); cells.fill(0, row, row + 160); }
     if (winOn && winX < 160) {
       span(Math.max(0, winX), 160, lcdc & 0x40 ? 0x1c00 : 0x1800, -winX, this.winLine, true);
       this.winLine++;

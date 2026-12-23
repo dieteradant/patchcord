@@ -31,6 +31,7 @@ export class World {
     this.gb = gb; this.key = ''; this.grid = null; this.version = 0;
     this.px = 0; this.py = 0; this.scx = 0; this.scy = 0; this.still = 0;
     this.good = 0; this.bad = 99; this.visible = false;
+    this.snap = null; this.palSeen = new Uint8Array(128); this.palAge = 0;
   }
 
   /** Call once per frame. Returns true while the 3D view can be trusted. */
@@ -62,8 +63,24 @@ export class World {
       if (score < 0.7 && other > score || this.still > 30 && other >= score) { this.px = cx; this.py = cy; score = other; }
     }
     this.facing = (p(L.facing) >> 2) & 3;
+    if (score >= 0.7) this.remember();
     return this.judge(score >= 0.7);
   }
+
+  /** Battles overwrite the map's memory, tiles and colours, so keep the last good ones to stage them in. */
+  remember() {
+    const { gb } = this, s = this.snap ??= { vram: new Uint8Array(0x4000), bgPal: gb.bgPal.slice(), objPal: gb.objPal.slice() };
+    const pal = (i) => (i < 64 ? gb.bgPal[i] : gb.objPal[i - 64]);
+    let same = true;
+    for (let i = 0; i < 128; i++) if (this.palSeen[i] !== pal(i)) { same = false; this.palSeen[i] = pal(i); }
+    this.palAge = same ? this.palAge + 1 : 0;
+    if (this.palAge >= 20) { s.bgPal.set(gb.bgPal); s.objPal.set(gb.objPal); } // not the flashes that announce a battle
+    s.vram.set(gb.vram);
+    Object.assign(s, { grid: this.grid, px: this.px, py: this.py, environment: gb.peek(LAYOUT.environment) });
+  }
+
+  /** Something else owns the screen. */
+  suspend() { this.good = 0; this.bad = 99; this.visible = false; }
 
   judge(ok) {
     if (ok) { this.good++; this.bad = 0; } else { this.bad++; this.good = 0; }

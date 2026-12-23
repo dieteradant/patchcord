@@ -38,6 +38,12 @@ palettes, so time of day carries over. Buildings, signs and characters are shape
 while it runs. To replace those, choose Export tiles, repaint the PNG at any whole-number scale, and load
 the PNG and JSON back. Only load or share art you have the rights to.
 
+## Battles
+
+Battles are staged in 3D where the player was standing. The two pictures are cut out of the running game and
+given a rounded thickness, so they are still the art from the player's own ROM, and attack effects, shakes and
+faints carry over. Drag to turn the camera. To try it in Meadow, walk through the tall grass.
+
 ## Code
 
 | File | Role |
@@ -45,6 +51,7 @@ the PNG and JSON back. Only load or share art you have the rights to.
 | `public/js/gb.js`, `cart.js`, `apu.js` | The emulator |
 | `public/js/link.js` | Link cable timing over a slow network |
 | `public/js/world.js` | Reads the loaded map and checks it against the screen |
+| `public/js/battle.js` | Recognises battles and takes the picture apart |
 | `public/js/models.js`, `render3d.js` | Models, scene building, WebGL 2 drawing |
 | `public/js/pack.js` | Texture pack export and import |
 | `server.js` | Static files and the room relay |
@@ -55,5 +62,6 @@ Run `npm test` for the tests, and `npm run demo` to rebuild the test cartridge.
 ## Known limits
 
 - Tested with purpose-made cartridges only, not yet with a real Gold or Silver ROM.
-- Battles and full-screen menus are shown in 2D, with smoothed pixels in Remastered.
+- Full-screen menus, such as the bag and party, are shown in 2D, with smoothed pixels in Remastered.
+- Texture packs do not change the creatures in battles.
 - Other languages, Crystal and other games fall back to 2D.
