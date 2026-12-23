@@ -138,7 +138,7 @@ export class GameBoy {
     if (this.lcdc & 0x80) this.tickLcd(c);
     else {
       this.offDots += c;
-      if (this.offDots >= FRAME_CLOCKS) { this.offDots -= FRAME_CLOCKS; this.fb.fill(0x7fff); this.meta.fill(0); this.present(); }
+      if (this.offDots >= FRAME_CLOCKS) { this.offDots -= FRAME_CLOCKS; this.fb.fill(0x7fff); this.under.fill(0x7fff); this.meta.fill(0); this.cells.fill(0); this.present(); }
     }
   }
 

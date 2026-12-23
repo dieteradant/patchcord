@@ -3,8 +3,8 @@
 // Working from the finished picture means slides, shakes, flashes and faints carry over from the game.
 // Layout and address are for the English Gold and Silver.
 import { KIND } from './world.js';
+import { PIC_W, PIC_H, cutOut } from './cutout.js';
 
-export const PIC_W = 160, PIC_H = 96;
 const COLS = 20, ROWS = 18, BLANK = 0x7f, FOE_TILES = 0x31, PIC_TILES = 0x55, MODE = 0xd116;
 const HOLD_FRAMES = 6;
 const FOE = 0, MINE = 1;
@@ -22,7 +22,7 @@ function areaPalette(c, r) {
 
 export class Battle {
   constructor(gb, world) {
-    this.gb = gb; this.world = world; this.active = false; this.good = 0; this.bad = 99; this.version = 0; this.started = 0;
+    this.gb = gb; this.world = world; this.active = false; this.good = 0; this.bad = 99; this.version = 0; this.started = 0; this.going = false;
     this.tiles = new Uint8Array(COLS * ROWS); this.pals = new Uint8Array(COLS * ROWS); this.mask = new Uint8Array(COLS * ROWS);
     this.label = [0, 1].map(() => new Uint8Array(PIC_W * PIC_H)); this.colour = [0, 1].map(() => new Uint16Array(PIC_W * PIC_H));
     this.solid = [0, 1].map(() => new Uint8Array(PIC_W * PIC_H)); this.bulge = [0, 1].map(() => new Uint8Array(PIC_W * PIC_H));
@@ -33,7 +33,8 @@ export class Battle {
   update() {
     const ok = this.detect();
     if (ok) { this.good++; this.bad = 0; } else { this.bad++; this.good = 0; }
-    if (!this.active && this.good >= 2) { this.active = true; this.started++; }
+    if (!this.mode) this.going = false;
+    if (!this.active && this.good >= 2) { this.active = true; if (!this.going) { this.going = true; this.started++; } } // coming back from the bag is not a new battle
     if (this.active && (this.bad > HOLD_FRAMES || !this.mode)) this.active = false;
     return this.active;
   }
@@ -156,58 +157,8 @@ export class Battle {
     }
   }
 
-  /**
-   * Cuts a picture out of its background and gives it a rounded thickness. The lightest colour is both
-   * background and body, so background is what can be reached from outside without squeezing through a gap
-   * in the outline.
-   */
-  shape(who) {
-    const l = this.label[who], solid = this.solid[who], W = PIC_W, H = PIC_H, N = W * H;
-    const far = new Float32Array(N), out = new Uint8Array(N), queue = [];
-    const at = (x, y) => (x < 0 || y < 0 || x >= W || y >= H ? 0 : l[y * W + x]);
-    const tight = (x, y) => { for (let j = -1; j < 2; j++) for (let i = -1; i < 2; i++) if (at(x + i, y + j) === 2) return true; return false; };
-    // The player's picture is cut off at the bottom, so nothing gets in from below.
-    const edge = (x, y) => !at(x - 1, y) || !at(x + 1, y) || !at(x, y - 1) || (who === FOE && !at(x, y + 1));
-    let x0 = W, y0 = H, x1 = -1, y1 = -1;
-    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (at(x, y) === 1 && !tight(x, y) && edge(x, y)) { out[y * W + x] = 1; queue.push(y * W + x); }
-    for (let n = 0; n < queue.length; n++) {
-      const i = queue[n], x = i % W, y = (i - x) / W;
-      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (at(x + dx, y + dy) === 1 && !out[i + dx + dy * W] && !tight(x + dx, y + dy)) { out[i + dx + dy * W] = 1; queue.push(i + dx + dy * W); }
-    }
-    for (const around of [[-1, -1, 0, -1, 1, -1, -1, 0, 1, 0, -1, 1, 0, 1, 1, 1], [0, -1, -1, 0, 1, 0, 0, 1]]) { // back up to the outline
-      const add = [];
-      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-        const i = y * W + x;
-        if (l[i] !== 1 || out[i]) continue;
-        if (edge(x, y)) { add.push(i); continue; }
-        for (let k = 0; k < around.length; k += 2) { const X = x + around[k], Y = y + around[k + 1]; if (X >= 0 && Y >= 0 && X < W && Y < H && out[Y * W + X]) { add.push(i); break; } }
-      }
-      for (const i of add) out[i] = 1;
-    }
-    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-      const i = y * W + x; solid[i] = l[i] && !out[i] ? 1 : 0;
-      if (solid[i]) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
-    }
-    this.box[who] = x1 < 0 ? null : [x0, y0, x1 + 1, y1 + 1];
-    if (x1 < 0) return;
-
-    // Distance to the outline, then a round profile.
-    const d = (x, y) => (y >= H && who === MINE ? 99 : x < 0 || y < 0 || x >= W || y >= H ? 0 : far[y * W + x]);
-    const D = 11;
-    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (solid[y * W + x]) far[y * W + x] = Math.min(d(x - 1, y) + 1, d(x, y - 1) + 1, d(x - 1, y - 1) + 1.41, d(x + 1, y - 1) + 1.41);
-    for (let y = H - 1; y >= 0; y--) for (let x = W - 1; x >= 0; x--) if (solid[y * W + x]) far[y * W + x] = Math.min(far[y * W + x], d(x + 1, y) + 1, d(x, y + 1) + 1, d(x + 1, y + 1) + 1.41, d(x - 1, y + 1) + 1.41);
-    let h = Float32Array.from(far, (v) => { const k = 1 - Math.min(v, D) / D; return Math.sqrt(1 - k * k); });
-    for (let pass = 0; pass < 3; pass++) {
-      const next = new Float32Array(N);
-      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) if (solid[y * W + x]) {
-        let sum = 0, n = 0;
-        for (let j = -1; j < 2; j++) for (let i = -1; i < 2; i++) { const X = x + i, Y = Math.min(H - 1, y + j); if (X < 0 || Y < 0 || X >= W) continue; sum += h[Y * W + X]; n++; }
-        next[y * W + x] = sum / n;
-      }
-      h = next;
-    }
-    for (let i = 0; i < N; i++) this.bulge[who][i] = h[i] * 255;
-  }
+  // The player's picture is cut off at the bottom, so nothing gets in from below.
+  shape(who) { this.box[who] = cutOut(this.label[who], PIC_W, PIC_H, this.solid[who], this.bulge[who], { openBottom: who === MINE }); }
 
   /** 1 normally, lower while the game darkens or inverts the screen for an attack. */
   get brightness() { const p = this.gb.bgPal, v = p[16] | (p[17] << 8), l = ((v & 31) + ((v >> 5) & 31) * 2 + ((v >> 10) & 31)) / 124; return Math.min(1, 0.3 + l * 0.75); }
@@ -218,8 +169,8 @@ export class Battle {
 export const ARENA = 18; // cells from the middle to the edge
 const roll = (x, y, n) => { const s = Math.sin(x * 91.7 + y * 233.1 + n * 57.3) * 43758.5453; return s - Math.floor(s); };
 
-/** A clearing made of the ground the player was standing on and the trees or rock around it. */
-export function buildArena(snap) {
+/** A clearing made of the ground the player was standing on and the trees or rock around it. `clear` keeps tall grass out of the middle. */
+export function buildArena(snap, { clear = false } = {}) {
   const g = snap.grid, cx = Math.round(snap.px / 16) + g.border, cy = Math.round(snap.py / 16) + g.border;
   const here = g.kinds[cy * g.cw + cx] ?? KIND.FLOOR, cells = [];
   for (let y = 0; y < g.ch; y++) for (let x = 0; x < g.cw; x++) cells.push({ x, y, k: g.kinds[y * g.cw + x], d: Math.hypot(x - cx, y - cy) });
@@ -243,7 +194,7 @@ export function buildArena(snap) {
     const wx = x - ARENA + 0.5, wz = y - ARENA + 0.5, ring = Math.hypot(wx * 0.85, wz) + roll(x, y, 1) * 1.6;
     let from = floor;
     if (wall && wz < 5 && ring > (cave ? 9.5 : 8)) from = cave || ring > 10 || roll(x, y, 2) < 0.7 ? wall : floor;
-    else if (grass && roll(x >> 1, y >> 1, 3) + roll(x, y, 4) * 0.35 > 0.62) from = grass;
+    else if (grass && !(clear && ring < 6) && roll(x >> 1, y >> 1, 3) + roll(x, y, 4) * 0.35 > 0.62) from = grass;
     a.kinds[y * size + x] = from.k; a.coll[y * size + x] = g.coll[from.y * g.cw + from.x];
     for (let q = 0; q < 4; q++) {
       const to = (y * 2 + (q >> 1)) * tw + x * 2 + (q & 1), src = (from.y * 2 + (q >> 1)) * g.tw + from.x * 2 + (q & 1);
