@@ -1,5 +1,7 @@
 // WebGL2 renderer: shadow pass, ground, structures, instanced plants, characters.
 import { MAT, FLOATS, Mesh, buildScene, treeModel, tuftModel, figureModel } from './models.js';
+import { PIC_W, PIC_H, ANCHOR, buildArena } from './battle.js';
+import { epx } from './screen.js';
 
 const TILE_COUNT = 768, HD_SIZE = 64;
 
@@ -36,7 +38,7 @@ void main(){
 const COMMON = `#version 300 es
 precision highp float; precision highp int; precision highp sampler2DShadow; precision highp sampler2DArray; precision highp usampler2D;
 uniform vec3 uPal[64]; uniform usampler2D uTiles; uniform sampler2D uInfo; uniform sampler2DShadow uShadow; uniform sampler2DArray uHd;
-uniform vec3 uEye, uFogCol, uFocus; uniform vec2 uFog; uniform bool uSmooth; uniform float uTime; uniform vec3 uSunDir;
+uniform vec3 uEye, uFogCol, uFocus; uniform vec2 uFog; uniform bool uSmooth; uniform float uTime, uDim; uniform vec3 uSunDir;
 out vec4 oCol;
 vec3 lin(vec3 c){return pow(c,vec3(2.2));}
 float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
@@ -66,7 +68,7 @@ vec3 light(vec3 albedo,vec3 n,vec4 s,float wrap){
 }
 vec4 finish(vec3 c,vec3 p){
   float d=distance(p.xz,uFocus.xz); c=mix(c,lin(uFogCol),smoothstep(uFog.x,uFog.y,d));
-  c=c*(1.+c*.12)/(1.+c*.22); return vec4(pow(max(c,0.),vec3(1./2.2)),1.);
+  c=c*(1.+c*.12)/(1.+c*.22)*uDim; return vec4(pow(max(c,0.),vec3(1./2.2)),1.);
 }`;
 
 const FRAG = `${COMMON}
@@ -125,8 +127,38 @@ const DEPTH = `${COMMON}
 in vec3 vPos,vNrm; in vec2 vUv; in vec4 vSun; flat in ivec3 vId; in float vShade,vHeight,vTint;
 void main(){ if(vId.z==${MAT.SPRITE}&&tileColor(vId.x,vId.y,vUv,true).a<.5) discard; oCol=vec4(1); }`;
 
+// Battle pictures: a stack of slices, each keeping only what is at least that thick, gives a rounded solid.
+const SLICES = 25, PIC_DEPTH = 0.42;
+const PIC_VERT = `#version 300 es
+precision highp float;
+uniform mat4 uView, uSun; uniform vec3 uOrigin, uRight, uNormal; uniform vec2 uAnchor; uniform vec4 uBox;
+out vec3 vPos; out vec2 vUv; out vec4 vSun; out float vSlice;
+void main(){
+  vec2 k=vec2[6](vec2(0,0),vec2(0,1),vec2(1,1),vec2(0,0),vec2(1,1),vec2(1,0))[gl_VertexID], q=mix(uBox.xy,uBox.zw,k);
+  vSlice=1.-2.*float(gl_InstanceID)/float(${SLICES - 1}); vUv=q/vec2(${PIC_W},${PIC_H});
+  vPos=uOrigin+uRight*(q.x-uAnchor.x)/16.+vec3(0,(uAnchor.y-q.y)/16.,0)+uNormal*vSlice*${PIC_DEPTH};
+  vSun=uSun*vec4(vPos+uNormal*.4,1); gl_Position=uView*vec4(vPos,1); // looked up a little in front, so slices do not shade each other
+}`;
+const PIC_COMMON = `${COMMON}
+uniform sampler2DArray uPic, uBulge; uniform float uLayer; uniform vec3 uRight, uNormal;
+in vec3 vPos; in vec2 vUv; in vec4 vSun; in float vSlice;
+float thick(vec2 d){return texture(uBulge,vec3(vUv+d/vec2(${PIC_W},${PIC_H}),uLayer)).r;}
+vec4 solid(){vec4 t=texture(uPic,vec3(vUv,uLayer)); if(t.a<.5||(abs(vSlice)>.01&&thick(vec2(0))<abs(vSlice))) discard; return t;}`;
+const PIC_FRAG = `${PIC_COMMON}
+void main(){
+  vec4 t=solid(); vec2 g=vec2(thick(vec2(1.5,0))-thick(vec2(-1.5,0)),thick(vec2(0,1.5))-thick(vec2(0,-1.5)));
+  vec3 n=normalize(uNormal*(vSlice<-.01?-1.:1.)*.8+uRight*-g.x*2.2+vec3(0,g.y*2.2+.25,0));
+  oCol=finish(light(lin(t.rgb/t.a),n,vSun,.55),vPos);
+}`;
+const PIC_SHADOW = `${PIC_COMMON}
+void main(){ solid(); oCol=vec4(1); }`;
+
 const IDENTITY = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
 const SUN = (() => { const v = [-0.48, 0.78, 0.42], l = Math.hypot(...v); return v.map((c) => c / l); })();
+
+/** Feet of the foe and of the player's own creature, in cells. */
+const STAND = [[2.35, 0, -2.6], [-2.2, 0, 1.7]];
+export const BATTLE_HOME = { yaw: 0, tilt: 0.27, dist: 10.5 };
 
 export class Renderer3D {
   constructor(canvas) {
@@ -134,12 +166,16 @@ export class Renderer3D {
     if (!gl) throw new Error('WebGL 2 is not available in this browser.');
     this.canvas = canvas;
     this.cam = { yaw: 0, tilt: 0.86, dist: 11.5 };
-    this.smooth = true; this.pack = null; this.version = -1; this.focus = null;
-    this.main = this.program(VERT, FRAG); this.groundProg = this.program(VERT, GROUND); this.depth = this.program(VERT, DEPTH);
+    this.smooth = true; this.pack = null; this.builtFor = '';
+    this.battleCam = { ...BATTLE_HOME };
+    this.main = this.program(VERT, FRAG); this.pic = this.program(PIC_VERT, PIC_FRAG); this.picDepth = this.program(PIC_VERT, PIC_SHADOW); this.groundProg = this.program(VERT, GROUND); this.depth = this.program(VERT, DEPTH);
 
-    this.tilePixels = new Uint8Array(TILE_COUNT * 64); this.tileSeen = new Uint8Array(0x3000).fill(255); this.info = new Uint8Array(TILE_COUNT * 8);
-    this.tileTex = this.texture(gl.TEXTURE_2D, gl.R8UI, 64, TILE_COUNT, gl.RED_INTEGER, gl.UNSIGNED_BYTE);
-    this.infoTex = this.texture(gl.TEXTURE_2D, gl.RGBA8, TILE_COUNT, 2, gl.RGBA, gl.UNSIGNED_BYTE);
+    // Tiles of the world, and in a battle also the ones the battle uses.
+    [this.worldTiles, this.battleTiles] = [0, 1].map(() => ({
+      px: new Uint8Array(TILE_COUNT * 64), seen: new Uint8Array(0x3000).fill(255), info: new Uint8Array(TILE_COUNT * 8), ready: false,
+      tileTex: this.texture(gl.TEXTURE_2D, gl.R8UI, 64, TILE_COUNT, gl.RED_INTEGER, gl.UNSIGNED_BYTE),
+      infoTex: this.texture(gl.TEXTURE_2D, gl.RGBA8, TILE_COUNT, 2, gl.RGBA, gl.UNSIGNED_BYTE),
+    }));
     this.groundTex = this.texture(gl.TEXTURE_2D, gl.RGBA8UI, 1, 1, gl.RGBA_INTEGER, gl.UNSIGNED_BYTE);
     this.hdTex = gl.createTexture(); this.setHd([]);
 
@@ -158,6 +194,8 @@ export class Renderer3D {
     this.scene = this.mesh(new Float32Array(0)); this.chars = this.mesh(new Float32Array(0));
     this.tree = this.mesh(treeModel(), true); this.tuft = this.mesh(tuftModel(), true);
     this.figures = new Map();
+    this.picVao = gl.createVertexArray(); this.picKey = '';
+    this.picTex = gl.createTexture(); this.bulgeTex = gl.createTexture();
   }
 
   program(vs, fs) {
@@ -200,22 +238,22 @@ export class Renderer3D {
     gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, gl.RGBA8, size, size, n, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
     images.forEach((img, i) => gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, i, size, size, 1, gl.RGBA, gl.UNSIGNED_BYTE, img.data));
     for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D_ARRAY, k, v);
-    this.tileSeen.fill(255); // look every tile up again
+    for (const b of [this.worldTiles, this.battleTiles]) b.seen.fill(255), b.ready = false; // look every tile up again
   }
 
   setOptions({ smooth, pack }) {
-    if (smooth !== undefined && smooth !== this.smooth) { this.smooth = smooth; this.version = -1; }
+    if (smooth !== undefined && smooth !== this.smooth) { this.smooth = smooth; }
     if (pack !== undefined) { this.pack = pack; this.setHd(pack?.images ?? []); }
   }
 
-  syncTiles(vram) {
-    const gl = this.gl, { tileSeen: seen, tilePixels: px, info } = this;
+  syncTiles(vram, bank) {
+    const gl = this.gl, { seen, px, info } = bank;
     let dirty = false;
     for (let t = 0; t < TILE_COUNT; t++) {
       const src = t < 384 ? t * 16 : 0x2000 + (t - 384) * 16, at = t * 16;
       let same = true;
       for (let i = 0; i < 16; i++) if (seen[at + i] !== vram[src + i]) { same = false; break; }
-      if (same && this.tilesReady) continue;
+      if (same && bank.ready) continue;
       dirty = true;
       const n = [0, 0, 0, 0];
       for (let i = 0; i < 16; i++) seen[at + i] = vram[src + i];
@@ -228,14 +266,14 @@ export class Renderer3D {
       info[o] = layer & 255; info[o + 1] = layer >> 8; info[o + 2] = n.indexOf(Math.max(...n));
     }
     if (!dirty) return;
-    this.tilesReady = true;
+    bank.ready = true;
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-    gl.bindTexture(gl.TEXTURE_2D, this.tileTex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 64, TILE_COUNT, gl.RED_INTEGER, gl.UNSIGNED_BYTE, px);
-    gl.bindTexture(gl.TEXTURE_2D, this.infoTex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, TILE_COUNT, 2, gl.RGBA, gl.UNSIGNED_BYTE, info);
+    gl.bindTexture(gl.TEXTURE_2D, bank.tileTex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 64, TILE_COUNT, gl.RED_INTEGER, gl.UNSIGNED_BYTE, px);
+    gl.bindTexture(gl.TEXTURE_2D, bank.infoTex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, TILE_COUNT, 2, gl.RGBA, gl.UNSIGNED_BYTE, info);
   }
 
   palettes(gb) {
-    const out = this.palData ??= new Float32Array(192);
+    const out = new Float32Array(192);
     [gb.bgPal, gb.objPal].forEach((pal, b) => { for (let i = 0; i < 32; i++) { const v = pal[i * 2] | (pal[i * 2 + 1] << 8); for (let c = 0; c < 3; c++) out[(b * 32 + i) * 3 + c] = ((v >> (c * 5)) & 31) / 31; } });
     return out;
   }
@@ -265,59 +303,128 @@ export class Renderer3D {
     return this.figures.get(key);
   }
 
+  build(grid, key) {
+    if (this.builtFor === key) return;
+    this.builtFor = key;
+    const gl = this.gl, s = buildScene(grid, { models: this.smooth });
+    if (key.startsWith('battle')) for (let i = 3; i < s.trees.length; i += 4) s.trees[i] *= 2; // creatures are close-ups
+    this.fill(this.scene, s.mesh); this.place(this.tree, s.trees); this.place(this.tuft, s.tufts);
+    gl.bindTexture(gl.TEXTURE_2D, this.groundTex); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8UI, grid.tw, grid.th, 0, gl.RGBA_INTEGER, gl.UNSIGNED_BYTE, s.ground);
+  }
+
   /** friends: [{x, z, facing, coat, walk}] in cells on this map. */
   render(gb, world, { friends = [], figures = false, coat = [0.2, 0.6, 0.6], time = 0 } = {}) {
-    const gl = this.gl, { canvas, cam } = this;
-    this.syncTiles(gb.vram);
-    if (world.version !== this.version || this.builtFor !== world) {
-      this.version = world.version; this.builtFor = world;
-      const s = buildScene(world.grid, { models: this.smooth });
-      this.fill(this.scene, s.mesh); this.place(this.tree, s.trees); this.place(this.tuft, s.tufts);
-      gl.bindTexture(gl.TEXTURE_2D, this.groundTex); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8UI, world.grid.tw, world.grid.th, 0, gl.RGBA_INTEGER, gl.UNSIGNED_BYTE, s.ground);
-    }
+    const { cam } = this;
+    this.syncTiles(gb.vram, this.worldTiles);
+    this.build(world.grid, `world ${this.idOf(world)} ${world.version} ${this.smooth}`);
     const pos = world.position, focus = [pos.x, 0.4, pos.z];
     const list = friends.map((f) => ({ ...f }));
     if (figures) list.push({ x: pos.x, z: pos.z, facing: world.facing, coat, walk: (world.px + world.py) % 16 });
-    this.fill(this.chars, this.characters(world, { figures, yaw: cam.yaw }), gl.DYNAMIC_DRAW);
+    this.fill(this.chars, this.characters(world, { figures, yaw: cam.yaw }), this.gl.DYNAMIC_DRAW);
+    this.draw({ cam, focus, grid: world.grid, pal: this.palettes(gb), list, time, fog: [cam.dist * 0.95, cam.dist * 1.9], reach: Math.max(13, cam.dist * 1.25) });
+  }
 
-    const ce = Math.cos(cam.tilt), se = Math.sin(cam.tilt);
+  /** The battle on screen, staged where the player was standing. `still` leaves out the camera's own movement. */
+  renderBattle(gb, battle, { time = 0, still = false } = {}) {
+    const { gl, canvas } = this, { snap } = battle.world;
+    this.syncTiles(snap.vram, this.worldTiles); this.syncTiles(gb.vram, this.battleTiles);
+    const key = `battle ${this.idOf(battle)} ${snap.px} ${snap.py} ${battle.started} ${this.smooth}`;
+    if (this.stage?.key !== key) this.stage = { key, grid: buildArena(snap), time };
+    this.build(this.stage.grid, key);
+    this.syncPictures(battle);
+
+    const late = still ? 0 : (1 - Math.min(1, Math.max(0, time - this.stage.time) / 1.3)) ** 3, aspect = canvas.width / canvas.height;
+    const cam = { ...this.battleCam };
+    cam.yaw += late * 0.7 + (still ? 0 : Math.sin(time * 0.4) * 0.035); cam.dist *= (1 + late * 0.4) * Math.max(1, 1.12 / aspect);
+    // The pictures turn part of the way with the camera, so they stay readable and still show their depth.
+    const turn = cam.yaw * 0.4, right = [Math.cos(turn), 0, -Math.sin(turn)], normal = [Math.sin(turn), 0, Math.cos(turn)];
+    const at = (who, x, y, out = 0) => [0, 1, 2].map((i) => STAND[who][i] + right[i] * (x - ANCHOR[who][0]) / 16 + (i === 1 ? (ANCHOR[who][1] - y) / 16 : 0) + normal[i] * out);
+
+    const m = new Mesh();
+    for (const s of battle.effects) { // something flying from one side to the other passes through the space between
+      const t = Math.max(0, Math.min(1, ((s.x + 4 - 40) * 84 - (s.y + 4 - 72) * 44) / (84 * 84 + 44 * 44)));
+      const P = (x, y) => { const a = at(1, x, y, 0.6), b = at(0, x, y, 0.6); return a.map((v, i) => v + (b[i] - v) * t); };
+      const u = s.attr & 0x20 ? [1, 0] : [0, 1], v = s.attr & 0x40 ? [1, 0] : [0, 1];
+      m.quad(P(s.x, s.y), P(s.x + 8, s.y), P(s.x + 8, s.y + 8), P(s.x, s.y + 8), [s.tile >= 512 ? s.tile - 128 : s.tile, 8 + (s.attr & 7), 1.25, MAT.SPRITE], [u[0], v[0], u[1], v[1]]);
+    }
+    this.fill(this.chars, m.array(), gl.DYNAMIC_DRAW);
+    this.draw({ cam, focus: [0.1, 0.7 - Math.max(0, 1 - aspect) * 1.6, -0.4], grid: this.stage.grid, pal: this.palettes(snap), time, fog: [11, 22], reach: 13, dim: battle.brightness, battle: { pal: this.palettes(gb), boxes: battle.box, right, normal } });
+  }
+
+  idOf(o) { this.ids ??= new WeakMap(); if (!this.ids.has(o)) this.ids.set(o, this.nextId = (this.nextId ?? 0) + 1); return this.ids.get(o); }
+
+  syncPictures(battle) {
+    const key = `${this.idOf(battle)} ${battle.version} ${this.smooth}`, gl = this.gl;
+    if (this.picKey === key) return;
+    this.picKey = key;
+    const k = this.smooth ? 4 : 1, w = PIC_W * k, h = PIC_H * k, filter = this.smooth ? gl.LINEAR : gl.NEAREST;
+    const upload = (tex, internal, format, W, H, f, layers) => {
+      gl.bindTexture(gl.TEXTURE_2D_ARRAY, tex); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+      if (tex.size !== W) { tex.size = W; gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, internal, W, H, 2, 0, format, gl.UNSIGNED_BYTE, null); }
+      layers.forEach((data, i) => gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, i, W, H, 1, format, gl.UNSIGNED_BYTE, data));
+      for (const [n, v] of [[gl.TEXTURE_MIN_FILTER, f], [gl.TEXTURE_MAG_FILTER, f], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D_ARRAY, n, v);
+    };
+    upload(this.picTex, gl.RGBA8, gl.RGBA, w, h, filter, [0, 1].map((who) => {
+      const px = new Uint32Array(PIC_W * PIC_H), solid = battle.solid[who], colour = battle.colour[who], c5 = (v) => Math.round((v & 31) * 255 / 31);
+      for (let i = 0; i < px.length; i++) if (solid[i]) { const v = colour[i]; px[i] = (0xff000000 | (c5(v >> 10) << 16) | (c5(v >> 5) << 8) | c5(v)) >>> 0; }
+      if (k === 1) return new Uint8Array(px.buffer);
+      const mid = new Uint32Array(px.length * 4), big = new Uint32Array(px.length * 16);
+      epx(px, PIC_W, PIC_H, mid); epx(mid, PIC_W * 2, PIC_H * 2, big);
+      return new Uint8Array(big.buffer);
+    }));
+    // Pixel 3D gets an even, blocky thickness instead of a rounded one.
+    upload(this.bulgeTex, gl.R8, gl.RED, PIC_W, PIC_H, gl.LINEAR, battle.bulge.map((b, who) => (this.smooth ? b : battle.solid[who].map((v) => v * 130))));
+  }
+
+  /** One frame: shadows first, then the scene. `battle` adds the two pictures and uses the battle's own tiles for effects. */
+  draw({ cam, focus, grid, pal, list = [], time, fog, reach, dim = 1, battle = null }) {
+    const gl = this.gl, { canvas } = this, ce = Math.cos(cam.tilt), se = Math.sin(cam.tilt);
     const eye = [focus[0] + Math.sin(cam.yaw) * ce * cam.dist, focus[1] + se * cam.dist, focus[2] + Math.cos(cam.yaw) * ce * cam.dist];
     const w = canvas.width, h = canvas.height;
     const view = mul(persp(0.72, w / h, 0.3, 90), lookAt(eye, focus)); this.viewMatrix = view;
-    const reach = Math.max(13, cam.dist * 1.25), snap = reach / 512, sf = [Math.round(focus[0] / snap) * snap, 0, Math.round(focus[2] / snap) * snap];
+    const snap = reach / 512, sf = [Math.round(focus[0] / snap) * snap, 0, Math.round(focus[2] / snap) * snap];
     const sun = mul(ortho(reach, 1, 70), lookAt([sf[0] + SUN[0] * 35, SUN[1] * 35, sf[2] + SUN[2] * 35], sf));
-    const pal = this.palettes(gb), indoor = world.grid.indoor;
-    const sky = [0, 1, 2].map((c) => (indoor ? 0.07 + c * 0.012 : pal[(2 * 4 + 1) * 3 + c] * 0.55 + pal[(3 * 4) * 3 + c] * 0.45));
+    const sky = [0, 1, 2].map((c) => (grid.indoor ? 0.07 + c * 0.012 : pal[(2 * 4 + 1) * 3 + c] * 0.55 + pal[(3 * 4) * 3 + c] * 0.45));
 
-    const use = (prog, viewM) => {
-      gl.useProgram(prog.p); const u = prog.u;
+    const use = (prog, viewM, bank = this.worldTiles, colours = pal) => {
+      gl.useProgram(prog.p); const u = prog.u, shadows = prog === this.depth || prog === this.picDepth;
       gl.uniformMatrix4fv(u.uView, false, viewM); gl.uniformMatrix4fv(u.uSun, false, sun); gl.uniformMatrix4fv(u.uModel, false, IDENTITY);
-      gl.uniform3fv(u.uPal, pal); gl.uniform3fv(u.uEye, eye); gl.uniform3fv(u.uFocus, focus); gl.uniform3fv(u.uFogCol, sky); gl.uniform3fv(u.uSunDir, SUN);
-      gl.uniform2f(u.uFog, cam.dist * 0.95, cam.dist * 1.9); gl.uniform1i(u.uSmooth, this.smooth ? 1 : 0); gl.uniform1f(u.uTime, time); gl.uniform1i(u.uInstanced, 0);
-      gl.uniform1f(u.uBorder, world.grid.border);
-      [[u.uTiles, gl.TEXTURE_2D, this.tileTex], [u.uInfo, gl.TEXTURE_2D, this.infoTex], [u.uShadow, gl.TEXTURE_2D, prog === this.depth ? null : this.shadowTex], [u.uHd, gl.TEXTURE_2D_ARRAY, this.hdTex], [u.uGround, gl.TEXTURE_2D, this.groundTex]]
+      gl.uniform3fv(u.uPal, colours); gl.uniform3fv(u.uEye, eye); gl.uniform3fv(u.uFocus, focus); gl.uniform3fv(u.uFogCol, sky); gl.uniform3fv(u.uSunDir, SUN);
+      gl.uniform2f(u.uFog, ...fog); gl.uniform1i(u.uSmooth, this.smooth ? 1 : 0); gl.uniform1f(u.uTime, time); gl.uniform1i(u.uInstanced, 0);
+      gl.uniform1f(u.uBorder, grid.border); gl.uniform1f(u.uDim, dim);
+      [[u.uTiles, gl.TEXTURE_2D, bank.tileTex], [u.uInfo, gl.TEXTURE_2D, bank.infoTex], [u.uShadow, gl.TEXTURE_2D, shadows ? null : this.shadowTex], [u.uHd, gl.TEXTURE_2D_ARRAY, this.hdTex], [u.uGround, gl.TEXTURE_2D, this.groundTex], [u.uPic, gl.TEXTURE_2D_ARRAY, this.picTex], [u.uBulge, gl.TEXTURE_2D_ARRAY, this.bulgeTex]]
         .forEach(([loc, target, tex], i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(target, tex); gl.uniform1i(loc, i); });
       gl.activeTexture(gl.TEXTURE0);
     };
+    const mesh = (m) => { if (m.count) { gl.bindVertexArray(m.vao); gl.drawArrays(gl.TRIANGLES, 0, m.count); } };
     const things = (prog) => {
-      const draw = (m) => { if (m.count) { gl.bindVertexArray(m.vao); gl.drawArrays(gl.TRIANGLES, 0, m.count); } };
-      draw(this.scene); draw(this.chars);
+      mesh(this.scene); if (!battle) mesh(this.chars);
       for (const f of list) {
         const a = [0, Math.PI, -Math.PI / 2, Math.PI / 2][f.facing] ?? 0, c = Math.cos(a), s = Math.sin(a), bob = Math.abs(Math.sin((f.walk ?? 0) / 16 * Math.PI)) * 0.07;
         gl.uniformMatrix4fv(prog.u.uModel, false, new Float32Array([c, 0, -s, 0, 0, 1, 0, 0, s, 0, c, 0, f.x, bob, f.z, 1]));
-        draw(this.figure(f.coat));
+        mesh(this.figure(f.coat));
       }
       gl.uniformMatrix4fv(prog.u.uModel, false, IDENTITY); gl.uniform1i(prog.u.uInstanced, 1);
       for (const m of [this.tree, this.tuft]) if (m.instances) { gl.bindVertexArray(m.vao); gl.drawArraysInstanced(gl.TRIANGLES, 0, m.count, m.instances); }
       gl.uniform1i(prog.u.uInstanced, 0);
     };
+    const pictures = (prog, viewM) => {
+      use(prog, viewM); gl.bindVertexArray(this.picVao);
+      gl.uniform3fv(prog.u.uRight, battle.right); gl.uniform3fv(prog.u.uNormal, battle.normal);
+      battle.boxes.forEach((box, who) => {
+        if (!box) return;
+        gl.uniform3fv(prog.u.uOrigin, STAND[who]); gl.uniform2fv(prog.u.uAnchor, ANCHOR[who]); gl.uniform4fv(prog.u.uBox, box); gl.uniform1f(prog.u.uLayer, who);
+        gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, SLICES);
+      });
+    };
 
     gl.enable(gl.DEPTH_TEST);
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.shadowFb); gl.viewport(0, 0, this.shadowSize, this.shadowSize); gl.clear(gl.DEPTH_BUFFER_BIT);
-    use(this.depth, sun); things(this.depth);
+    use(this.depth, sun); things(this.depth); if (battle) pictures(this.picDepth, sun);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, w, h);
-    gl.clearColor(...sky, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.clearColor(...sky.map((c) => c * dim), 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    if (battle) { pictures(this.pic, view); use(this.main, view, this.battleTiles, battle.pal); mesh(this.chars); }
     use(this.main, view); things(this.main);
     use(this.groundProg, view); gl.bindVertexArray(this.plane.vao); gl.drawArrays(gl.TRIANGLES, 0, this.plane.count);
     gl.bindVertexArray(null);
